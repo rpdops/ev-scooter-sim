@@ -1,10 +1,34 @@
-# EV scooter battery simulation
+# EV Safety and Range Intelligence
 
-MATLAB and Simulink model of an electric scooter's battery, for the AI-Based EV Safety & Range Intelligence project. It makes the training data for the AI model and streams rides to the app backend.
+Live monitoring for an electric scooter's battery: a simulation, a hardware link and an app that runs as a website.
+
+| Folder | What is in it |
+|---|---|
+| `matlab/` | MATLAB and Simulink model of the scooter battery |
+| `data/` | The 8 simulated rides, as CSVs |
+| `figures/` | Charts |
+| `hardware/` | Script that sends ESP32 readings to the server |
+| `app/` | The VOLTRA app (Flutter), built by Vineet Agrawal |
+
+## Website
+
+GitHub builds and publishes the app whenever `app/` changes. With no server address it opens in demo mode, marked "Demo".
+
+- To connect it for everyone: add a repository variable called `SERVER_URL` (Settings > Secrets and variables > Actions > Variables), then run the "Publish website" action again. The address must start with `https`.
+- To connect it once: add `?server=https://your-server` to the end of the website link.
+
+## Live hardware
+
+Plug in the ESP32, close the Arduino Serial Monitor and start the server. Then:
+
+    python -m pip install pyserial
+    python hardware/esp32_bridge.py
+
+Add `--server https://your-server` if the server is not on the same laptop. Every reading is also saved in `data/hardware/`.
+
+## Simulation
 
 Needs MATLAB R2026b and Simulink. No extra toolboxes.
-
-## Run it
 
 In MATLAB, from the `matlab` folder:
 

@@ -5,3 +5,5 @@ slprj/
 *.autosave
 __pycache__/
 .venv/
+site/
+data/hardware/

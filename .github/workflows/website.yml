@@ -1,0 +1,43 @@
+# Builds the app as a website and publishes it on GitHub Pages.
+# To connect it to the server: Settings > Secrets and variables > Actions >
+# Variables > add SERVER_URL (an https address), then run this again.
+name: Publish website
+on:
+  push:
+    branches: [main]
+    paths: ['app/**', '.github/workflows/website.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  website:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.2
+          cache: true
+      - run: flutter pub get
+        working-directory: app
+      - run: flutter test test/features/telemetry
+        working-directory: app
+      - run: >-
+          flutter build web --release --no-web-resources-cdn
+          --base-href "/${{ github.event.repository.name }}/"
+          --dart-define=SERVER_URL=${{ vars.SERVER_URL }}
+        working-directory: app
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: app/build/web
+      - id: deploy
+        uses: actions/deploy-pages@v4
