@@ -1,0 +1,58 @@
+[
+  {
+    "id": "city",
+    "name": "City ride",
+    "note": "27 °C day",
+    "peak": 27.4,
+    "maxRate": 0.011
+  },
+  {
+    "id": "short",
+    "name": "Internal short",
+    "note": "One cell develops a fault at 4 min",
+    "peak": 77.1,
+    "maxRate": 0.165
+  },
+  {
+    "id": "critical",
+    "name": "Worn, sun-parked pack",
+    "note": "Blocked airflow, 44 °C day",
+    "peak": 63,
+    "maxRate": 0.094
+  },
+  {
+    "id": "heat",
+    "name": "Long climb in heat",
+    "note": "42 °C day",
+    "peak": 49.7,
+    "maxRate": 0.049
+  },
+  {
+    "id": "worn",
+    "name": "Worn pack, hard climb",
+    "note": "30 °C day",
+    "peak": 39.7,
+    "maxRate": 0.077
+  },
+  {
+    "id": "fast",
+    "name": "Fast cruise",
+    "note": "70 km/h on a 34 °C day",
+    "peak": 37.1,
+    "maxRate": 0.029
+  },
+  {
+    "id": "empty",
+    "name": "Almost empty, climbing",
+    "note": "Starts at 16% charge",
+    "peak": 34.2,
+    "maxRate": 0.026
+  },
+  {
+    "id": "downhill",
+    "name": "Full battery, downhill",
+    "note": "Regen with nowhere to go",
+    "peak": 30.1,
+    "maxRate": 0.001
+  }
+]

@@ -8,9 +8,17 @@ Live monitoring for an electric scooter's battery: a simulation, a hardware link
 | `data/` | The 8 simulated rides, as CSVs |
 | `figures/` | Charts |
 | `hardware/` | Script that sends ESP32 readings to the server |
+| `web/` | The VOLTRA website (React), for Vercel |
 | `app/` | The VOLTRA app (Flutter), built by Vineet Agrawal |
 
-## Website
+## Website on Vercel
+
+Import this repo at vercel.com/new and set **Root Directory** to `web`. Every push then updates the site.
+
+- It opens with a simulated ride from the MATLAB model. After changing the simulation, run `npm run rides` in `web/`.
+- To connect the hardware for everyone, add `VITE_SERVER_URL` (an https address) under Settings > Environment Variables and redeploy. To connect it once, use Settings in the site or add `?server=https://your-server` to the link.
+
+## Flutter app on GitHub Pages
 
 GitHub builds and publishes the app whenever `app/` changes. With no server address it opens in demo mode, marked "Demo".
 

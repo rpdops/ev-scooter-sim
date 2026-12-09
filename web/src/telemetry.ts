@@ -1,0 +1,230 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { isBlocked, serverUrl, type Settings } from './settings'
+
+export type Level = 'normal' | 'warning' | 'critical'
+export type Reason = 'ok' | 'fast' | 'hot' | 'critical' | 'risk'
+
+/** Same limits as the MATLAB model and the server. */
+export const LIMITS = { warm: 45, critical: 60, rate: 0.1 }
+
+export type Sample = {
+  x: number              // seconds, for charts
+  temp: number
+  rate: number           // degrees C per second
+  ambient: number | null
+  volts: number
+  amps: number
+  watts: number
+  heat: number | null
+  soc: number | null     // null = no battery connected
+  risk: number           // 0 to 1
+  toCritical: number | null // seconds
+  level: Level
+  reason: Reason
+  charging: boolean
+}
+
+export type Link = 'connecting' | 'live' | 'offline' | 'sim'
+export type AlertEvent = { id: number; clock: Date; level: Level; reason: Reason; temp: number; rate: number; simulated: boolean }
+export type Playing = { id: string; speed: number; from: number; run: number }
+
+const KEEP = 1200
+const clamp = (v: number) => Math.max(0, Math.min(1, v))
+const rank = { normal: 0, warning: 1, critical: 2 }
+
+/** The server's level can only be raised here, never lowered. */
+function judge(temp: number, rate: number, risk: number, server: Level): { level: Level; reason: Reason } {
+  if (temp >= LIMITS.critical) return { level: 'critical', reason: 'critical' }
+  if (server === 'critical') return { level: 'critical', reason: 'risk' }
+  if (rate >= LIMITS.rate) return { level: 'warning', reason: 'fast' }
+  if (temp >= LIMITS.warm) return { level: 'warning', reason: 'hot' }
+  if (server === 'warning' || risk >= 0.4) return { level: 'warning', reason: 'risk' }
+  return { level: 'normal', reason: 'ok' }
+}
+
+function timeLeft(temp: number, rate: number) {
+  if (temp >= LIMITS.critical) return 0
+  return rate >= 0.02 ? (LIMITS.critical - temp) / rate : null
+}
+
+const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null)
+
+/** Turns one server reply into a sample. Accepts both naming styles the team has used. */
+export function fromServer(j: Record<string, unknown>, x: number, past: Sample[]): Sample {
+  const temp = num(j.temperature) ?? num(j.cell_temperature)
+  if (temp === null) throw new Error('The server reply has no temperature')
+  let rate = num(j.temperature_gradient) ?? num(j.gradient)
+  if (rate === null) {              // not sent: measure it over the last 10 s
+    const old = past.find((s) => x - s.x <= 11)
+    rate = old && x - old.x >= 8 ? (temp - old.temp) / (x - old.x) : 0
+  }
+  const volts = num(j.voltage) ?? 0
+  const amps = num(j.current) ?? 0
+  let risk = num(j.risk_probability) ?? num(j.risk) ?? 0
+  if (risk > 1) risk /= 100
+  const server: Level = j.status === 'critical' || j.status === 'warning' ? j.status : 'normal'
+  const verdict = judge(temp, rate, risk, server)
+  const minutes = num(j.time_to_critical_min) ?? num(j.time_to_critical)
+  return {
+    x, temp, rate, volts, amps, risk: clamp(risk),
+    ambient: num(j.ambient_temperature) ?? num(j.ambient_temp),
+    watts: num(j.power) ?? volts * amps,
+    heat: num(j.heat_generation),
+    soc: volts < 5 ? null : num(j.soc),
+    toCritical: verdict.level === 'critical' ? 0 : verdict.level === 'normal' ? null : minutes !== null && minutes <= 60 && rate > 0 ? minutes * 60 : timeLeft(temp, rate),
+    charging: j.charging === true,
+    ...verdict,
+  }
+}
+
+type RideData = Record<'t' | 'temp' | 'rate' | 'ambient' | 'volts' | 'amps' | 'watts' | 'heat' | 'soc', number[]>
+
+function fromRide(d: RideData, k: number): Sample {
+  const temp = d.temp[k], rate = d.rate[k]
+  const risk = clamp(((temp - 40) / 20) * 0.8 + clamp(rate * 20) * 0.2) // same rule the server uses without a model
+  const verdict = judge(temp, rate, risk, risk >= 0.7 ? 'critical' : 'normal')
+  return {
+    x: d.t[k], temp, rate, ambient: d.ambient[k], volts: d.volts[k], amps: d.amps[k], watts: d.watts[k],
+    heat: d.heat[k], soc: d.soc[k], risk, toCritical: verdict.level === 'critical' ? 0 : verdict.level === 'normal' ? null : timeLeft(temp, rate),
+    charging: false, ...verdict,
+  }
+}
+
+export function useTelemetry(settings: Settings) {
+  const { source, server } = settings
+  const [samples, setSamples] = useState<Sample[]>([])
+  const [link, setLink] = useState<Link>('connecting')
+  const [problem, setProblem] = useState('')
+  const [playing, setPlaying] = useState<Playing>({ id: 'city', speed: 1, from: 0, run: 0 })
+  const [events, setEvents] = useState<AlertEvent[]>([])
+  const [popup, setPopup] = useState<AlertEvent | null>(null)
+  const previous = useRef<Level>('normal')
+  const lastPopup = useRef({ warning: 0, critical: 0 })
+  const settingsRef = useRef(settings)
+  settingsRef.current = settings
+
+  const notice = useCallback((s: Sample, simulated: boolean) => {
+    const before = previous.current
+    previous.current = s.level
+    if (s.level === before) return
+    if (s.level === 'normal') setPopup(null)
+    const event: AlertEvent = { id: Date.now(), clock: new Date(), level: s.level, reason: s.reason, temp: s.temp, rate: s.rate, simulated }
+    setEvents((all) => [event, ...all].slice(0, 50))
+    if (s.level !== 'normal' && rank[s.level] > rank[before]) {
+      if (Date.now() - lastPopup.current[s.level] < 20_000) return
+      lastPopup.current[s.level] = Date.now()
+      setPopup(event)
+      if (settingsRef.current.vibration) navigator.vibrate?.(s.level === 'critical' ? [300, 120, 300] : 150)
+      if (settingsRef.current.sound) beep(s.level === 'critical' ? 3 : 1)
+    }
+  }, [])
+
+  const reset = useCallback(() => {
+    setSamples([]); setPopup(null); setProblem('')
+    previous.current = 'normal'
+    lastPopup.current = { warning: 0, critical: 0 }
+  }, [])
+
+  // Live hardware, through the server
+  useEffect(() => {
+    if (source !== 'live') return
+    reset()
+    setLink('connecting')
+    if (!server) { setLink('offline'); setProblem('Add the server address in Settings.'); return }
+    if (isBlocked(server)) { setLink('offline'); setProblem('This page is secure, so the server address must start with https.'); return }
+    let stopped = false, stamp: unknown = null, lastNew = Date.now(), timer = 0
+    const history: Sample[] = []
+    const poll = async () => {
+      try {
+        const headers: HeadersInit = server.includes('ngrok') ? { 'ngrok-skip-browser-warning': '1' } : {}
+        const res = await fetch(`${serverUrl(server)}/api/latest`, { signal: AbortSignal.timeout(3000), headers, cache: 'no-store' })
+        if (!res.ok) throw new Error(`The server answered with error ${res.status}.`)
+        const j = await res.json() as Record<string, unknown>
+        if (stopped) return
+        // The server repeats its last reading after the hardware stops. Skip repeats.
+        if (Object.keys(j).length && (j.timestamp === undefined || j.timestamp !== stamp)) {
+          stamp = j.timestamp
+          const s = fromServer(j, Date.now() / 1000, history)
+          history.push(s)
+          if (history.length > KEEP) history.shift()
+          lastNew = Date.now()
+          setSamples([...history]); setLink('live'); setProblem('')
+          notice(s, false)
+        } else if (Date.now() - lastNew > 5000) {
+          setLink('offline'); setProblem('The server is on, but the hardware is not sending readings.')
+        }
+      } catch (err) {
+        if (stopped) return
+        if (Date.now() - lastNew > 5000 || !history.length) {
+          setLink('offline')
+          setProblem(err instanceof Error && err.message.startsWith('The server') ? err.message : 'Cannot reach the server.')
+        }
+      }
+      if (!stopped) timer = window.setTimeout(poll, 1000)
+    }
+    poll()
+    return () => { stopped = true; clearTimeout(timer) }
+  }, [source, server, reset, notice])
+
+  // Simulated ride, from the MATLAB model
+  useEffect(() => {
+    if (source !== 'sim') return
+    reset()
+    setLink('connecting')
+    let stopped = false, timer = 0
+    fetch(`/rides/${playing.id}.json`).then((r) => { if (!r.ok) throw new Error(); return r.json() }).then((d: RideData) => {
+      if (stopped) return
+      let k = playing.from
+      const history: Sample[] = []
+      for (let i = Math.max(0, k - 120); i < k; i++) history.push(fromRide(d, i))
+      const step = () => {
+        const s = fromRide(d, k)
+        history.push(s)
+        setSamples([...history]); setLink('sim')
+        notice(s, true)
+        k++
+        if (k >= d.t.length) {
+          if (playing.id !== 'city') return clearInterval(timer)
+          k = 0; history.length = 0          // the normal ride repeats
+        }
+      }
+      step()
+      timer = window.setInterval(step, 1000 / playing.speed)
+    }).catch(() => { if (!stopped) { setLink('offline'); setProblem('Could not load the simulated ride.') } })
+    return () => { stopped = true; clearInterval(timer) }
+  }, [source, playing, reset, notice])
+
+  const play = useCallback((id: string, speed = 1, from = 0) => setPlaying((p) => ({ id, speed, from, run: p.run + 1 })), [])
+  return { samples, latest: samples.at(-1) ?? null, link, problem, playing, play, events, popup, closePopup: () => setPopup(null) }
+}
+
+export type Telemetry = ReturnType<typeof useTelemetry>
+
+let audio: AudioContext | null = null
+function beep(times: number) {
+  try {
+    audio ??= new AudioContext()
+    for (let i = 0; i < times; i++) {
+      const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + i * 0.28
+      o.frequency.value = 880
+      g.gain.setValueAtTime(0.15, t)
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.22)
+      o.connect(g).connect(audio.destination)
+      o.start(t); o.stop(t + 0.22)
+    }
+  } catch { /* sound is blocked until the page is tapped */ }
+}
+
+export const COPY: Record<Reason, { title: string; detail: string; action: string }> = {
+  ok: { title: 'Battery healthy', detail: 'Temperature is in the safe range', action: 'No action needed' },
+  fast: { title: 'Heating too fast', detail: 'Rising faster than any normal ride', action: 'Slow down and pull over' },
+  hot: { title: 'Battery hot', detail: `Above ${LIMITS.warm} °C`, action: 'Ease off and let it cool' },
+  risk: { title: 'High fire risk', detail: 'The risk model sees a dangerous pattern', action: 'Stop when it is safe' },
+  critical: { title: 'Battery overheating', detail: `Above the ${LIMITS.critical} °C limit`, action: 'Stop and step away' },
+}
+
+export function formatLeft(s: number | null) {
+  if (s === null) return 'Clear'
+  if (s <= 0) return 'Now'
+  return s < 120 ? `${Math.round(s)} s` : `${Math.round(s / 60)} min`
+}
