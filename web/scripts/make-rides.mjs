@@ -1,5 +1,6 @@
 // Turns the MATLAB CSVs in ../data into small JSON files for the website.
 // Run again after changing the simulation:  npm run rides
+// Then add the AI's scores:  python ../model/score_rides.py
 import { readFileSync, writeFileSync } from 'node:fs'
 
 const rides = [

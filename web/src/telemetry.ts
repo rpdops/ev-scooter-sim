@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { isBlocked, serverUrl, type Settings } from './settings'
 
 export type Level = 'normal' | 'warning' | 'critical'
-export type Reason = 'ok' | 'fast' | 'hot' | 'critical' | 'risk'
+export type Reason = 'ok' | 'ai' | 'fast' | 'hot' | 'critical' | 'risk'
 
 /** Same limits as the MATLAB model and the server. */
 export const LIMITS = { warm: 45, critical: 60, rate: 0.1 }
@@ -19,6 +19,7 @@ export type Sample = {
   soc: number | null     // null = no battery connected
   risk: number           // 0 to 1
   toCritical: number | null // seconds
+  riskFrom: string       // where the risk number came from
   level: Level
   reason: Reason
   charging: boolean
@@ -38,7 +39,7 @@ function judge(temp: number, rate: number, risk: number, server: Level): { level
   if (server === 'critical') return { level: 'critical', reason: 'risk' }
   if (rate >= LIMITS.rate) return { level: 'warning', reason: 'fast' }
   if (temp >= LIMITS.warm) return { level: 'warning', reason: 'hot' }
-  if (server === 'warning' || risk >= 0.4) return { level: 'warning', reason: 'risk' }
+  if (server === 'warning' || risk >= 0.4) return { level: 'warning', reason: 'ai' }
   return { level: 'normal', reason: 'ok' }
 }
 
@@ -72,21 +73,22 @@ export function fromServer(j: Record<string, unknown>, x: number, past: Sample[]
     heat: num(j.heat_generation),
     soc: volts < 5 ? null : num(j.soc),
     toCritical: verdict.level === 'critical' ? 0 : verdict.level === 'normal' ? null : minutes !== null && minutes <= 60 && rate > 0 ? minutes * 60 : timeLeft(temp, rate),
+    riskFrom: j.risk_source === 'ai' ? 'AI model' : j.risk_source === 'warming up' ? 'AI is warming up' : j.risk_source === 'rules' ? 'Fixed limits only' : 'From the server',
     charging: j.charging === true,
     ...verdict,
   }
 }
 
-type RideData = Record<'t' | 'temp' | 'rate' | 'ambient' | 'volts' | 'amps' | 'watts' | 'heat' | 'soc', number[]>
+type RideData = Record<'t' | 'temp' | 'rate' | 'ambient' | 'volts' | 'amps' | 'watts' | 'heat' | 'soc' | 'risk', number[]>
 
 function fromRide(d: RideData, k: number): Sample {
   const temp = d.temp[k], rate = d.rate[k]
-  const risk = clamp(((temp - 40) / 20) * 0.8 + clamp(rate * 20) * 0.2) // same rule the server uses without a model
+  const risk = d.risk[k]       // scored by the AI in advance: see model/score_rides.py
   const verdict = judge(temp, rate, risk, risk >= 0.7 ? 'critical' : 'normal')
   return {
     x: d.t[k], temp, rate, ambient: d.ambient[k], volts: d.volts[k], amps: d.amps[k], watts: d.watts[k],
     heat: d.heat[k], soc: d.soc[k], risk, toCritical: verdict.level === 'critical' ? 0 : verdict.level === 'normal' ? null : timeLeft(temp, rate),
-    charging: false, ...verdict,
+    riskFrom: k < 29 ? 'AI is warming up' : 'AI model', charging: false, ...verdict,
   }
 }
 
@@ -217,9 +219,10 @@ function beep(times: number) {
 
 export const COPY: Record<Reason, { title: string; detail: string; action: string }> = {
   ok: { title: 'Battery healthy', detail: 'Temperature is in the safe range', action: 'No action needed' },
+  ai: { title: 'Early warning', detail: 'The AI sees unusual battery behaviour', action: 'Slow down and check' },
   fast: { title: 'Heating too fast', detail: 'Rising faster than any normal ride', action: 'Slow down and pull over' },
   hot: { title: 'Battery hot', detail: `Above ${LIMITS.warm} °C`, action: 'Ease off and let it cool' },
-  risk: { title: 'High fire risk', detail: 'The risk model sees a dangerous pattern', action: 'Stop when it is safe' },
+  risk: { title: 'High fire risk', detail: 'Hot, and behaving abnormally', action: 'Stop when it is safe' },
   critical: { title: 'Battery overheating', detail: `Above the ${LIMITS.critical} °C limit`, action: 'Stop and step away' },
 }
 

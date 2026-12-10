@@ -1,8 +1,20 @@
 import { useState } from 'react'
 import { planTrip } from '../range'
 import { Choice } from '../ui'
+import { LiveRoute } from './LiveRoute'
 
 export function Trip({ soc }: { soc: number | null }) {
+  const [view, setView] = useState<'plan' | 'live'>('plan')
+  return (
+    <div className="page trip">
+      <h1>Trip</h1>
+      <Choice label="Trip view" options={[['plan', 'Can I make it?'], ['live', 'Live route']]} value={view} onChange={setView} />
+      {view === 'plan' ? <Plan soc={soc} /> : <LiveRoute soc={soc} />}
+    </div>
+  )
+}
+
+function Plan({ soc }: { soc: number | null }) {
   const [km, setKm] = useState(25)
   const [speed, setSpeed] = useState(45)
   const [climb, setClimb] = useState(0)
@@ -14,8 +26,7 @@ export function Trip({ soc }: { soc: number | null }) {
   const tone = arriveSoc < 0 ? 'critical' : arriveSoc < 15 ? 'warning' : 'normal'
 
   return (
-    <div className="page trip">
-      <h1>Can I make it?</h1>
+    <>
       <section className={`card status ${tone}`} aria-live="polite">
         <div><h2>{tone === 'critical' ? 'Not enough charge' : tone === 'warning' ? 'You will just make it' : 'Yes, you will make it'}</h2>
           <p>{arriveSoc < 0 ? `You would stop about ${Math.max(1, Math.round(km - range))} km short` : `You arrive with about ${Math.round(arriveSoc)}% left`}</p></div>
@@ -32,7 +43,7 @@ export function Trip({ soc }: { soc: number | null }) {
         </div>
       </section>
       <p className="note">This trip uses about {wh.toFixed(0)} Wh per km. {soc === null ? '' : `Charge is ${Math.round(soc)}%, from the battery. `}The estimate is for a full-size 3.98 kWh scooter battery, using the constants from our MATLAB model.</p>
-    </div>
+    </>
   )
 }
 

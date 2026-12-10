@@ -1,0 +1,27 @@
+{
+  "healthy_test_rides": 60,
+  "fault_test_rides": 60,
+  "fault_rides_that_reach_60C": 53,
+  "ai": {
+    "faults_caught": 60,
+    "false_alarms": 0,
+    "alarmed_before_fault_began": 1,
+    "median_warning_before_60C_s": 192.0,
+    "shortest_warning_s": 120
+  },
+  "rule_dTdt_0.10": {
+    "faults_caught": 60,
+    "false_alarms": 0,
+    "median_warning_before_60C_s": 119.0,
+    "shortest_warning_s": 4
+  },
+  "rule_dTdt_0.05": {
+    "faults_caught": 60,
+    "false_alarms": 0,
+    "median_warning_before_60C_s": 166.0,
+    "shortest_warning_s": 112
+  },
+  "median_temp_at_ai_alert_C": 35.3,
+  "error_healthy_median": 0.0132217425853014,
+  "error_at_60C_median": 168.42491149902344
+}

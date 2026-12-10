@@ -37,7 +37,7 @@ export default function App() {
           <div className="feed"><span className={`badge ${link}`}><i />{badge}</span>
             {link === 'sim' && <small>{ride}{playing.speed > 1 ? `, ${playing.speed}× speed` : ''}</small>}</div>
         </header>
-        {screen === 'home' && <Home tele={tele} settings={settings} />}
+        {screen === 'home' && <Home tele={tele} settings={settings} onSimulate={() => update({ source: 'sim' })} />}
         {screen === 'trip' && <Trip soc={link === 'live' || link === 'sim' ? latest?.soc ?? null : null} />}
         {screen === 'history' && <History tele={tele} settings={settings} onPlay={(id) => { update({ source: 'sim' }); tele.play(id, 5); setScreen('home') }} />}
         {screen === 'settings' && <SettingsPage settings={settings} update={update} />}

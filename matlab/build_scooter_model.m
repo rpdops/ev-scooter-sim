@@ -140,13 +140,12 @@ b(s, 'Net heat', 'simulink/Math Operations/Add', 'Inputs', '++-');
 gain(s, 'Heat capacity', '1/(P.mCell*P.cp)');
 b(s, 'Temperature', 'simulink/Continuous/Integrator', 'InitialCondition', 'RIDE.T0');
 gain(s, 'Four cells', 'P.benchCells');
-b(s, 'Bench heat', 'simulink/Math Operations/Add', 'Inputs', '++');
 w(s, 'Temperature/1','Hotter than air/1'); w(s, 'T_air/1','Hotter than air/2'); w(s, 'Hotter than air/1','Convection/1');
 w(s, 'Convection/1','Heat out/1'); w(s, 'airflow/1','Heat out/2');
 w(s, 'Q_cell/1','Net heat/1'); w(s, 'Q_fault/1','Net heat/2'); w(s, 'Heat out/1','Net heat/3');
 w(s, 'Net heat/1','Heat capacity/1'); w(s, 'Heat capacity/1','Temperature/1');
-w(s, 'Q_cell/1','Four cells/1'); w(s, 'Four cells/1','Bench heat/1'); w(s, 'Q_fault/1','Bench heat/2');
-w(s, 'Temperature/1','T_cell/1'); w(s, 'Heat capacity/1','dTdt/1'); w(s, 'Bench heat/1','Q_bench/1');
+w(s, 'Q_cell/1','Four cells/1'); 
+w(s, 'Temperature/1','T_cell/1'); w(s, 'Heat capacity/1','dTdt/1'); w(s, 'Four cells/1','Q_bench/1');
 end
 
 %% ---- Range: energy used so far -> km left ----

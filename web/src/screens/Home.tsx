@@ -7,7 +7,7 @@ import { Choice, Icon } from '../ui'
 
 const DEMO = { id: 'short', speed: 5, from: 225 }
 
-export function Home({ tele, settings }: { tele: Telemetry; settings: Settings }) {
+export function Home({ tele, settings, onSimulate }: { tele: Telemetry; settings: Settings; onSimulate: () => void }) {
   const { latest: s, link, samples, problem, playing } = tele
   const [minutes, setMinutes] = useState(5)
   const off = link === 'offline' || link === 'connecting'
@@ -29,6 +29,10 @@ export function Home({ tele, settings }: { tele: Telemetry; settings: Settings }
         {!off && <strong className="action">{copy.action}</strong>}
       </section>
 
+      {link === 'offline' && settings.source === 'live' && (
+        <button className="primary" onClick={onSimulate}><Icon name="play" size={18} />Show a simulated ride</button>
+      )}
+
       <section className="card hero">
         <div className="hero-read">
           <div className="soc">{s?.soc == null ? '--' : <>{Math.round(s.soc)}<small>%</small></>}</div>
@@ -43,7 +47,7 @@ export function Home({ tele, settings }: { tele: Telemetry; settings: Settings }
         </dl>
       </section>
 
-      <section className="card risk"><Gauge risk={s?.risk ?? 0} empty={!s} source={link === 'sim' ? 'Rule-based estimate' : 'From the server'} /></section>
+      <section className="card risk"><Gauge risk={s?.risk ?? 0} empty={!s} source={s?.riskFrom ?? ''} /></section>
 
       <section className="tiles">
         <div className={`card tile ${s && s.temp >= LIMITS.warm ? level : ''}`}>
@@ -59,7 +63,7 @@ export function Home({ tele, settings }: { tele: Telemetry; settings: Settings }
         <div className={`card tile ${s?.toCritical != null ? level : ''}`}>
           <h2>Time to {temp(LIMITS.critical, 0)} {unit}</h2>
           <strong>{s ? formatLeft(s.toCritical) : '--'}</strong>
-          <p>{s?.toCritical == null ? 'No danger expected' : s.toCritical === 0 ? 'Act immediately' : 'At this rate'}</p>
+          <p>{!s ? 'No readings yet' : s.toCritical === null ? 'No danger expected' : s.toCritical === 0 ? 'Act immediately' : 'At this rate'}</p>
         </div>
       </section>
 

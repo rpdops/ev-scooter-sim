@@ -35,7 +35,9 @@ for k = 1:n
 end
 
 nb = P.benchCells;
-T9 = table(t, V*nb, I, V.*I*nb, T, S.amb, dT, Q*nb + S.fault, min(100, soc*100), ...
+% heat_generation_W is what the hardware can work out (I^2 R). A hidden fault is
+% not in it: the only sign of a fault is the temperature.
+T9 = table(t, V*nb, I, V.*I*nb, T, S.amb, dT, Q*nb, min(100, soc*100), ...
     'VariableNames', {'time_s','voltage_V','current_A','power_W','cell_temperature_C', ...
     'ambient_temperature_C','temperature_gradient_C','heat_generation_W','SOC_percent'});
 
