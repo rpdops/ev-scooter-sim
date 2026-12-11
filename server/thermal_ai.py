@@ -77,6 +77,15 @@ def combine(error, temp, rate):
     return min(1.0, risk)
 
 
+def after_checkup(risk, temp, rate, verdict):
+    """The battery check-up has the last word over the AI, but never over the fixed limits."""
+    if verdict == "cell_fault":
+        return max(risk, 0.9)
+    if verdict in ("hard_use", "blocked"):
+        return max(0.4, combine(None, temp, rate))
+    return risk
+
+
 class ThermalAI:
     """Keeps the last 30 seconds and scores each new reading."""
 

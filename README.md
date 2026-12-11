@@ -7,11 +7,11 @@ New here? [PROJECT.md](PROJECT.md) explains the whole project.
 | Folder | What is in it |
 |---|---|
 | `matlab/` | MATLAB and Simulink model of the scooter battery |
-| `data/` | The 8 simulated rides, as CSVs |
+| `data/` | The simulated rides, as CSVs |
 | `figures/` | Charts |
 | `model/` | Trains and tests the two AI models (PyTorch) |
 | `server/` | Receives readings, runs the thermal AI, feeds the website |
-| `hardware/` | Script that sends ESP32 readings to the server |
+| `hardware/` | ESP32 code, the battery check-up and the script that sends readings to the server |
 | `web/` | The VOLTRA website (React), for Vercel |
 | `app/` | The VOLTRA app (Flutter), built by Vineet Agrawal |
 
@@ -55,6 +55,10 @@ Then set the website's server address to `http://localhost:8000` in Settings.
 
 Add `--server https://your-server --key YOUR_KEY` if the server is online. Every reading is also saved in `data/hardware/`.
 
+## Battery check-up
+
+When the battery looks wrong, the ESP32 switches the load off and then a fan on, to find out why it is hot. [hardware/CHECKUP.md](hardware/CHECKUP.md) has the wiring and test plan.
+
 ## Simulation
 
 Needs MATLAB R2026b and Simulink. No extra toolboxes.
@@ -64,6 +68,7 @@ In MATLAB, from the `matlab` folder:
 | Command | What it does |
 |---|---|
 | `run_all` | Makes the 8 ride CSVs in `data/` |
+| `make_checkup_rides` | Makes the 3 check-up rides and their chart |
 | `make_figures` | Draws the charts in `figures/` |
 | `load_scenario(7); open_system('scooter_model')` | Opens ride 7 in Simulink, then press Run |
 | `check_model` | Checks that Simulink and the script agree |
@@ -98,6 +103,8 @@ In one fault ride the AI alarmed before the fault began. To retrain: run `make_t
 ## Limits
 
 - The AI is trained and tested on simulated rides. It has not been tested on the real battery.
+- On 200 hard rides with no fault, the AI warned on 52. The battery check-up cleared all 52.
+- The battery check-up has not been tested on real hardware yet.
 - The path tracker works best on straight roads. In simulated tests at 50 km/h it was about 6 m off after 10 s on straights and 30 m off in turns.
 - Mass, drag, efficiency, cell resistance and cooling are estimates. They are marked "assumed" in `scooter_params.m`.
 - The internal short is an assumed heat ramp, so warning times are simulated and not measured.

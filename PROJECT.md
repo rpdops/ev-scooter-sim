@@ -4,7 +4,7 @@
 
 Minor project, Group 36, IIIT Naya Raipur. Supervisor: Dr. Bipin Mandi. Due 14 December 2026.
 
-This is for the team. It explains what we built, how we got here, what is left, and how to present it. Everything is as of 10 December 2026. For install commands only, see [README.md](README.md).
+This is for the team. It explains what we built, how we got here, what is left, and how to present it. Everything is as of 11 December 2026. For install commands only, see [README.md](README.md).
 
 | | |
 |---|---|
@@ -24,6 +24,7 @@ This is for the team. It explains what we built, how we got here, what is left, 
 8. [Questions sir may ask](#8-questions-sir-may-ask)
 9. [What we must not claim](#9-what-we-must-not-claim)
 10. [Words to know](#10-words-to-know)
+11. [What is new about our project](#11-what-is-new-about-our-project)
 
 ---
 
@@ -34,6 +35,8 @@ This is for the team. It explains what we built, how we got here, what is left, 
 **Our idea.** Watch *how fast* the battery heats up, not only how hot it is. A cell that climbs from 32 to 37 °C for no good reason is a warning sign, even though 37 °C is a safe temperature.
 
 **What we built.** Sensors on a small battery pack send readings to a server. An AI there compares them with how a healthy battery behaves, and a website shows the risk live. The website also estimates range and predicts the rider's path from GPS.
+
+**What is new.** When our system is worried, it doesn't only sound an alarm. It **tests the battery**: it switches the load off, then a fan on, and works out *why* the battery is hot. See [section 11](#11-what-is-new-about-our-project).
 
 **Our main result.** In simulated battery faults, the AI typically warned **192 seconds before 60 °C**, when the cell was only at about 35 °C. A fixed heating-rate alarm typically gave 119 seconds.
 
@@ -54,6 +57,7 @@ We compared four ideas: this one, predictive cell balancing, shared EV charging 
 | Autumn | Circuit design in Proteus and Cirkit Designer, then the real breadboard with the ESP32. |
 | By 3 December | The Flutter app, now called VOLTRA, was on GitHub. |
 | 10 December | Laptop with the MATLAB files had died, so the simulation was rebuilt from scratch as an electric scooter. Same day: new website, AI models connected, new server. |
+| 11 December | Server online. The battery check-up designed, simulated and coded. |
 
 ### The decisions that shaped it
 
@@ -185,7 +189,23 @@ The AI alone cannot set off the critical alarm. It also needs real heat, so one 
 
 **It needs battery voltage.** Below 5 V it assumes no battery is connected and uses only the fixed limits. So until the 0 V problem is fixed, the hardware demo shows fixed limits, not the AI.
 
-### 4.4 Path tracker AI (inside the website)
+### 4.4 Battery check-up (`hardware/ev_monitor/`)
+
+The new part of the project. When the battery looks wrong, the ESP32 runs a two-minute test.
+
+| Step | What it does | What it learns |
+|---|---|---|
+| 1. Load off, 60 s | A relay disconnects the load | Still heating? Then **a cell is damaged**. |
+| 2. Fan on, 60 s | A second relay starts a fan | Not cooling? Then **the cooling is blocked**. |
+
+If it stops heating and cools down, it was only **hard riding**.
+
+- The rider is warned straight away. The test never delays the alarm.
+- The result overrules the AI, but never the fixed limits. At 60 °C the alarm is always critical.
+- The test runs on the ESP32 itself, so it works without internet.
+- Build plan and wiring: [hardware/CHECKUP.md](hardware/CHECKUP.md).
+
+### 4.5 Path tracker AI (inside the website)
 
 Phone GPS jumps around by a few metres. This model takes the last 20 positions, works out where you really are, and predicts the next 10 seconds. It is a GRU, a simpler relative of the LSTM.
 
@@ -193,24 +213,24 @@ It was accurate only below about 25 km/h. We fixed that by shrinking faster move
 
 It runs on the phone itself, so the GPS position is never sent to our server.
 
-### 4.5 Server (`server/`)
+### 4.6 Server (`server/`)
 
 A small FastAPI program. It receives each reading, runs the AI, and gives the result to the website. A secret key (`INGEST_KEY`) stops strangers from sending fake readings.
 
 It replaces the October server, which had no trained model with it. If a newer team server turns up, we can compare them after the demo.
 
-### 4.6 Website (`web/`)
+### 4.7 Website (`web/`)
 
 | Tab | What it does |
 |---|---|
-| Home | Charge, fire risk, temperature, rate of rise, time to 60 °C, live charts |
+| Home | Charge, fire risk, temperature, rate of rise, time to 60 °C, live charts, battery check-up |
 | Trip | "Can I make it?" range calculator, and the live route map |
-| History | Past alerts, and all 8 simulated rides to replay |
+| History | Past alerts, and all 11 simulated rides to replay |
 | Settings | Live or simulated, server address, sound, units |
 
 The badge at the top always says where the data comes from: **Live**, **Simulated** or **Offline**.
 
-### 4.7 Flutter app (`app/`)
+### 4.8 Flutter app (`app/`)
 
 Built by Vineet Agrawal, with the same purpose. It is published through GitHub and opens in demo mode. It has not been tested with the new server yet.
 
@@ -233,6 +253,24 @@ Tested on 120 simulated rides it had never seen: 60 healthy and 60 with a fault.
 - **The fair comparison is the last column.** A well-tuned simple alarm is only 26 seconds behind. Against our own 0.10 limit, the gap is 73 seconds.
 - In one fault ride, the AI alarmed before the fault had started.
 - Warning times use the 53 fault rides that actually reached 60 °C.
+
+### A weakness we found, and how the check-up fixes it
+
+The 60 healthy rides above are ordinary ones. We then tried 200 *hard* rides with no fault, with worn packs and blocked cooling on steep hills. **The AI warned on 52 of them.**
+
+So we added the check-up, and tested it on 400 simulated rides:
+
+| What was really wrong | Rides | AI warned | Check-up said "cell fault" |
+|---|---|---|---|
+| Growing cell fault | 100 | 100 | **100** |
+| Small steady cell fault (0.5 to 3 W) | 100 | 59 | **59** |
+| Hard riding, worn pack | 100 | 31 | **0** |
+| Blocked cooling | 100 | 21 | **0** |
+
+- Every fault the AI noticed was confirmed, and all 52 false warnings were cleared.
+- **The AI missed 41 of the 100 small faults.** The check-up cannot help there, because it only starts after a warning.
+- Of the 21 blocked rides, it named the blockage in only 4. The other 17 were not hot enough to tell, so it said "no cell fault".
+- All of this is simulated. Run it again with `hardware/test/test_checkup.py`.
 
 ### The internal short, second by second
 
@@ -264,25 +302,26 @@ A fake ESP32 (a program that behaves like the real one) sent the internal-short 
 - [x] Breadboard circuit, with working temperature sensors
 - [x] Thermal AI retrained and tested
 - [x] Path tracker in the website
-- [x] New server, tested on a laptop
+- [x] New server, online at https://voltra-server.onrender.com
+- [x] Battery check-up: simulated, coded, and shown on the website
 - [x] USB bridge, tested with a fake ESP32
-- [x] Website online on Vercel
+- [x] Website online on Vercel, connected to the server on Render
 - [x] Flutter app online on GitHub Pages
 
 ### Left: must do before the 14th
 
 | # | Task | Who | Time |
 |---|---|---|---|
-| 1 | Put the server on Render | Rudra | 15 min |
-| 2 | Connect the website to it (`VITE_SERVER_URL` on Vercel) | Rudra | 5 min |
-| 3 | Run the bridge with the real ESP32 | Whoever has the ESP32, with Rudra | 30 min |
+| 1 | Upload the new ESP32 code and do the finger test | Hardware team | 30 min |
+| 2 | Run the bridge, so the website goes live | Hardware team, with Rudra | 30 min |
+| 3 | Build the check-up rig and do the 15 runs | Hardware team | 4 h |
 | 4 | Fix the 0 V reading, with sir checking the BMS | Hardware team + sir | 1–2 h |
 | 5 | Try the live route outdoors on a real phone | Anyone | 10 min |
 | 6 | Update the slides (see below) | Everyone | 2 h |
 | 7 | Record a backup video of the full demo | Rudra | 20 min |
 | 8 | Rehearse twice | Everyone | 1 h |
 
-Steps for 1 to 3 are in [README.md](README.md). Task 4 can fail and we still have a demo. **Freeze the code on the 13th.**
+Steps for 1 and 3 are in [hardware/CHECKUP.md](hardware/CHECKUP.md), and for 2 in [README.md](README.md). **Task 3 matters most**, because it turns our new idea into measured results. Task 4 can fail and we still have a demo. **Freeze the code on the 13th.**
 
 **Old slides to replace**
 
@@ -327,16 +366,16 @@ Steps for 1 to 3 are in [README.md](README.md). Task 4 can fail and we still hav
 
 | Step | Do this | Say this |
 |---|---|---|
-| 1 | Open Home on the normal city ride | "This is a healthy scooter battery." |
-| 2 | Click **Simulate a battery fault** | "One cell now develops an internal short." |
-| 3 | About 10 seconds later, the AI warns | "The battery is at only 33 °C. A normal alarm would say nothing for another three and a half minutes." |
-| 4 | About 40 seconds in, the red alert | "Now it is hot as well, so the rider must stop." |
-| 5 | Switch to live, and hold a sensor in your hand | "The same system, on our real hardware." |
+| 1 | Open the site. If it says "Not connected", click **Show a simulated ride**. | "This is a healthy scooter battery." |
+| 2 | Scroll down and click **Cell fault**. Wait 10 s. | "The AI is worried, but the battery is at only 33 °C. So is it really broken? Let's ask it." |
+| 3 | The check-up runs, then the red alert at about 22 s | "We switched the load off and it kept heating. A healthy battery can't do that. One cell is damaged." |
+| 4 | Close the alert and click **Hard riding**. Wait 30 s. | "This one is hotter, 41 °C, but it cools down. It's fine. A normal temperature alarm gets these two backwards." |
+| 5 | Show the real rig, or the finger test | "And here is the same test on our hardware." |
 | 6 | Trip > Live route > simulated ride | "Our second AI cleans GPS and predicts the next 10 seconds." |
 
-The fault demo plays at 5× speed, so say that too.
+The demos play at 5× speed, so say that too.
 
-For step 5, set **Settings** to live first. Body heat should move the temperature but may not trigger an alert. If a probe is the waterproof type, warm water should.
+For step 5, set **Settings** to live first.
 
 ### If something breaks
 
@@ -358,6 +397,18 @@ We don't yet. We have shown that the method works in simulation and built the ha
 
 **A simple 0.05 °C/s alarm does nearly as well. Why use AI?**
 Yes, it is 26 seconds behind. But someone has to choose that 0.05 by hand, and it looks at one number. The AI learned normal behaviour by itself and looks at seven readings together. On a real battery, the best limit is not known in advance.
+
+**What is new here?**
+The check-up. Other systems watch and raise an alarm. Ours runs a test to find the cause. We searched papers and patents and did not find another that does this. See section 11.
+
+**You can't cut the power on a moving scooter.**
+Correct, and we don't. The rider is warned first, and the test is meant for when the scooter has stopped. Our bench rig has no rider.
+
+**Why not just use the check-up and skip the AI?**
+Something has to decide when to test. Cutting the power every few minutes for no reason would be useless.
+
+**Couldn't you calculate the expected heat from the current instead?**
+Yes, and a Panasonic patent does something like that. But you must know the cell's resistance, which changes as it ages. With the load off there is no current, so we don't need it.
 
 **Why keep the 60 °C limit?**
 Slow overheating can pass 60 °C without ever heating quickly. Our sun-parked ride does exactly that. The two alarms cover different dangers.
@@ -388,7 +439,8 @@ Not yet. It is a proof of concept. A real one needs more sensors, proper insulat
 - **"100% accurate."** It caught 60 of 60 *simulated* faults.
 - **"Tested on our battery."** Only the temperature sensors have been tested.
 - **"AI range prediction."** Range is physics.
-- **"No false alarms ever."** None in our 60 healthy test rides. It also warns early on the very worn pack, which has no short circuit. That pack is unhealthy, but someone could call it a false alarm.
+- **"No false alarms ever."** None in 60 ordinary rides, but the AI warned on 52 of 200 hard rides that had no fault. The check-up cleared all 52.
+- **"Nobody has ever done this."** Say "we did not find it in our search".
 
 ---
 
@@ -412,15 +464,44 @@ Not yet. It is a proof of concept. A real one needs more sensors, proper insulat
 
 ---
 
+## 11. What is new about our project
+
+**One sentence for the slide:** *Other systems ask "how hot is the battery?" Ours asks "why is it hot?", by testing it.*
+
+### The idea
+
+Doctors don't decide from a thermometer alone. They run a test. Our system does the same with a battery, using two relays and a fan.
+
+The surprising part: when the AI warns, **the damaged battery in our demo is at 33 °C and the healthy one is at 41 °C.** A temperature alarm would pick the wrong one. The chart is `figures/4_checkup.png`.
+
+### What others have done
+
+| Who | What they did | How ours differs |
+|---|---|---|
+| [An ESP32 system in the IJRPR journal](https://ijrpr.com/uploads/V7ISSUE10/IJRPR71391.pdf) | Temperature, gas and flame sensors with a small AI | Watches only |
+| [NIST, USA (2024)](https://nist.gov/news-events/news/2024/11/ai-can-hear-when-lithium-battery-about-catch-fire) | AI that hears a cell venting before it burns | Watches only, and later, once the cell is venting |
+| [Makita patent (2010)](https://patents.google.com/patent/US20100085008A1/en) | Treats a sharp temperature rise after use as a fault | **The closest.** It watches after normal use. It does not switch the load off to test. |
+| [Panasonic patent](https://patents.google.com/patent/CN101765940B/en) | Compares the temperature with a calculated one | Calculates instead of testing |
+
+So the physics is **not** new: people know a battery that heats at rest is faulty. What we did not find is a system that **switches the load off on purpose as a test, then uses a fan, and names one of three causes.**
+
+### How to say it honestly
+
+- Say: "In our search of papers and patents, we did not find another system that does this."
+- Don't say: "This has never been done before." We searched for one day, could not read every patent in full, and are not patent lawyers.
+- For a research paper, we would need the 15 bench runs and a proper literature review.
+
+---
+
 ## Where everything is
 
 | Folder | What is in it |
 |---|---|
 | `matlab/` | The simulation |
-| `data/` | The 8 rides, as CSV files |
+| `data/` | The 8 rides and 3 check-up rides, as CSV files |
 | `figures/` | Charts for the slides |
 | `model/` | AI training and test results |
 | `server/` | The server and the trained AI |
-| `hardware/` | The ESP32 to server script |
+| `hardware/` | ESP32 code, the check-up, and the ESP32 to server script |
 | `web/` | The website |
 | `app/` | The Flutter app |

@@ -12,18 +12,28 @@ import os
 import time
 from collections import deque
 from datetime import datetime, timezone
+from typing import Literal
 
 from fastapi import FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
-from thermal_ai import ThermalAI, seconds_to_critical
+from thermal_ai import ThermalAI, after_checkup, seconds_to_critical
 
 INGEST_KEY = os.getenv("INGEST_KEY", "")
 GAP_S = 5              # after a break this long, the AI starts a fresh window
 CHARGING_AFTER_S = 30  # braking also pushes current in, but never for this long
 
 Num = lambda **k: Field(allow_inf_nan=False, **k)
+
+
+class Check(BaseModel):
+    """The ESP32's battery check-up: see hardware/ev_monitor/checkup.h"""
+    phase: Literal["load_off", "fan_on", "done"]
+    left: int = Field(ge=0, le=600)
+    heating: float | None = Field(default=None, allow_inf_nan=False)
+    cooling: float | None = Field(default=None, allow_inf_nan=False)
+    verdict: Literal["none", "cell_fault", "hard_use", "blocked", "unsure"]
 
 
 class Reading(BaseModel):
@@ -35,6 +45,7 @@ class Reading(BaseModel):
     ambient_temperature: float = Num()
     temperature_gradient: float = Num()  # degrees C per second
     heat_generation: float = Num()
+    check: Check | None = None
 
 
 app = FastAPI(title="VOLTRA server")
@@ -71,6 +82,8 @@ async def ingest(r: Reading, x_api_key: str = Header(default="")):
         "cell_temperature_C": r.cell_temperature, "ambient_temperature_C": r.ambient_temperature,
         "temperature_gradient_C": r.temperature_gradient, "heat_generation_W": r.heat_generation,
     })
+    if r.check:
+        risk = after_checkup(risk, r.cell_temperature, r.temperature_gradient, r.check.verdict)
     left = seconds_to_critical(r.cell_temperature, r.temperature_gradient)
     latest = {
         "soc": round(r.soc, 2), "voltage": round(r.voltage, 2), "current": round(r.current, 2),
@@ -82,6 +95,7 @@ async def ingest(r: Reading, x_api_key: str = Header(default="")):
         "time_to_critical_min": None if left is None else round(left / 60, 2),
         "status": level(risk, r.cell_temperature),
         "charging": charging_since is not None and now - charging_since >= CHARGING_AFTER_S,
+        "check": r.check.model_dump() if r.check else None,
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
     samples.append(latest)

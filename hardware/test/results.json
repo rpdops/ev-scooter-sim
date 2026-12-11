@@ -1,0 +1,19 @@
+{
+  "rides_each": 100,
+  "fault": {
+    "cell_fault": 100
+  },
+  "small fault": {
+    "cell_fault": 59,
+    "AI did not warn": 41
+  },
+  "hard use": {
+    "AI did not warn": 69,
+    "hard_use": 31
+  },
+  "blocked": {
+    "AI did not warn": 79,
+    "blocked": 4,
+    "hard_use": 17
+  }
+}

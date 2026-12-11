@@ -29,6 +29,8 @@ COLUMNS = ["time_s", "voltage_V", "current_A", "power_W", "cell_temperature_C",
 FIELDS = {"soc": "SOC_percent", "voltage": "voltage_V", "current": "current_A", "power": "power_W",
           "cell_temperature": "cell_temperature_C", "ambient_temperature": "ambient_temperature_C",
           "temperature_gradient": "temperature_gradient_C", "heat_generation": "heat_generation_W"}
+CHECK_COLUMNS = ["phase", "left", "heating", "cooling", "verdict"]  # the sketch's #check lines
+CHECK_EVERY = 240  # seconds. The AI does not ask for check-ups more often than this
 USB_CHIPS = {0x10C4, 0x1A86, 0x0403, 0x303A}  # chips used on ESP32 boards
 
 
@@ -46,6 +48,19 @@ def parse(line):
     return dict(zip(COLUMNS, values))
 
 
+def parse_check(line):
+    """One "#check,..." line -> dict, or None."""
+    parts = line.strip().split(",")
+    if parts[0] != "#check" or len(parts) != 6:
+        return None
+    try:
+        numbers = [float(p) for p in parts[2:5]]
+    except ValueError:
+        return None
+    left, heating, cooling = [n if math.isfinite(n) else None for n in numbers]
+    return dict(zip(CHECK_COLUMNS, [parts[1], int(left or 0), heating, cooling, parts[5]]))
+
+
 def find_port():
     ports = list(list_ports.comports())
     boards = [p.device for p in ports if p.vid in USB_CHIPS]
@@ -57,9 +72,11 @@ def find_port():
     raise SystemExit("Plug in the ESP32, or choose one with --port")
 
 
-def send(server, row, key):
+def send(server, row, key, check=None):
     body = {name: row[col] for name, col in FIELDS.items()}
     body["soc"] = max(0.0, min(100.0, body["soc"]))
+    if check:
+        body["check"] = check
     headers = {"Content-Type": "application/json"}
     if key:
         headers["X-API-Key"] = key
@@ -69,7 +86,8 @@ def send(server, row, key):
 
 
 def run(port, args, log, writer):
-    last_toggle = 0.0
+    last_toggle = last_check = 0.0
+    check, check_at = None, 0.0
     with serial.Serial(port, 115200, timeout=2) as usb:
         print(f"Reading {port}, sending to {args.server}. Ctrl+C stops.")
         while True:
@@ -77,6 +95,9 @@ def run(port, args, log, writer):
             if line.startswith("========") and time.time() - last_toggle > 4:
                 usb.write(b"m\n")  # the sketch is in report mode: switch it to CSV
                 last_toggle = time.time()
+            if line.startswith("#check"):
+                check, check_at = parse_check(line), time.time()
+                continue
             row = parse(line)
             if row is None:
                 continue
@@ -88,8 +109,13 @@ def run(port, args, log, writer):
             if row["voltage_V"] < 5:
                 text += "  (no battery voltage)"
             try:
-                reply = send(args.server, row, args.key)
-                print(f"{text}  -> server says {reply.get('status', 'ok')}")
+                now_checking = check if time.time() - check_at < 3 else None
+                reply = send(args.server, row, args.key, now_checking)
+                print(f"{text}  -> server says {reply.get('status', 'ok')}" + (f"  check-up: {now_checking['phase']} {now_checking['verdict']}" if now_checking else ""))
+                # The AI is worried, so ask the ESP32 to test the battery.
+                if reply.get("risk_source") == "ai" and reply.get("status") != "normal" and not now_checking and time.time() - last_check > CHECK_EVERY:
+                    usb.write(b"c\n")
+                    last_check = time.time()
             except urllib.error.HTTPError as err:
                 print(f"{text}  -> server refused it: {err.code} {err.read()[:200].decode('utf-8', 'ignore')}")
             except (OSError, ValueError) as err:

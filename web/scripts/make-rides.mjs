@@ -12,6 +12,9 @@ const rides = [
   ['condition_active_cooling_zone', 'fast', 'Fast cruise', '70 km/h on a 34 °C day'],
   ['condition_undervoltage_discharge', 'empty', 'Almost empty, climbing', 'Starts at 16% charge'],
   ['condition_overvoltage_regen', 'downhill', 'Full battery, downhill', 'Regen with nowhere to go'],
+  ['checkup_fault', 'fault', 'Check-up: cell fault', 'Still heats with the load off'],
+  ['checkup_hard', 'hard', 'Check-up: hard riding', 'Cools once it rests'],
+  ['checkup_blocked', 'blocked', 'Check-up: blocked cooling', 'The fan does not help'],
 ]
 const columns = { t: 'time_s', temp: 'cell_temperature_C', rate: 'temperature_gradient_C', ambient: 'ambient_temperature_C',
   volts: 'voltage_V', amps: 'current_A', watts: 'power_W', heat: 'heat_generation_W', soc: 'SOC_percent' }

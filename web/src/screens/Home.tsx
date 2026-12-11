@@ -4,8 +4,10 @@ import { Scooter } from '../Scooter'
 import { COPY, LIMITS, formatLeft, type Telemetry } from '../telemetry'
 import { showTemp, type Settings } from '../settings'
 import { Choice, Icon } from '../ui'
+import { CheckCard } from './CheckCard'
 
-const DEMO = { id: 'short', speed: 5, from: 225 }
+// Each demo starts shortly before the AI's warning.
+const DEMOS = [['fault', 'Cell fault', 225], ['hard', 'Hard riding', 5], ['blocked', 'Blocked cooling', 30]] as const
 
 export function Home({ tele, settings, onSimulate }: { tele: Telemetry; settings: Settings; onSimulate: () => void }) {
   const { latest: s, link, samples, problem, playing } = tele
@@ -17,12 +19,13 @@ export function Home({ tele, settings, onSimulate }: { tele: Telemetry; settings
   const temp = (c: number, d = 1) => showTemp(c, settings.fahrenheit, d)
   const toUnit = (c: number) => (settings.fahrenheit ? c * 1.8 + 32 : c)
   const rateScale = settings.fahrenheit ? 1.8 : 1
-  const demoOn = link === 'sim' && playing.id === DEMO.id && playing.speed === DEMO.speed
+  const demoOn = link === 'sim' && DEMOS.some(([id]) => id === playing.id)
   const heading = link === 'connecting' ? 'Connecting' : link === 'offline' ? 'Not connected' : copy.title
   const detail = link === 'offline' ? problem : link === 'connecting' ? 'Looking for battery data' : copy.detail
 
   return (
     <div className={`home ${off ? 'stale' : ''}`}>
+      <div className="lead">
       <section className={`card status ${off ? 'off' : level}`} aria-live="polite">
         <span className="status-icon"><Icon name={off ? 'offline' : level === 'normal' ? 'bolt' : 'alert'} size={24} /></span>
         <div><h1>{heading}</h1><p>{detail}</p></div>
@@ -32,6 +35,8 @@ export function Home({ tele, settings, onSimulate }: { tele: Telemetry; settings
       {link === 'offline' && settings.source === 'live' && (
         <button className="primary" onClick={onSimulate}><Icon name="play" size={18} />Show a simulated ride</button>
       )}
+      {!off && s?.check && <CheckCard check={s.check} rateScale={rateScale} unit={unit} />}
+      </div>
 
       <section className="card hero">
         <div className="hero-read">
@@ -84,10 +89,13 @@ export function Home({ tele, settings, onSimulate }: { tele: Telemetry; settings
       </section>
 
       {link === 'sim' && (
-        <button className="primary" onClick={() => (demoOn ? tele.play('city') : tele.play(DEMO.id, DEMO.speed, DEMO.from))}>
-          <Icon name={demoOn ? 'history' : 'play'} size={18} />
-          {demoOn ? 'Back to the normal ride' : 'Simulate a battery fault'}
-        </button>
+        <section className="demos">
+          <h2>{demoOn ? 'Simulated problem' : 'Simulate a problem'}</h2>
+          <div>
+            {DEMOS.map(([id, name, from]) => <button key={id} className="secondary" aria-pressed={demoOn && playing.id === id} onClick={() => { tele.play(id, 5, from); scrollTo({ top: 0, behavior: 'smooth' }) }}>{name}</button>)}
+            {demoOn && <button className="primary" onClick={() => tele.play('city')}>Back to the normal ride</button>}
+          </div>
+        </section>
       )}
     </div>
   )
