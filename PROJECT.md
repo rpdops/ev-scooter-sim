@@ -186,7 +186,7 @@ Still to add, for the check-up:
 **Working since 11 December:** all four temperature sensors, and battery voltage, which matches the multimeter at about 15.5 V.
 
 **Still to check:**
-- **Power.** The ESP32 kept restarting because its 3.3 V supply dropped to about 2.9 V. It works now, but we don't know what fixed it. Leave it running for 10 minutes to be sure.
+- **Power.** The ESP32 still restarts from low power (twice in 4 minutes on 12 December). After each restart, voltage and current read too high for a while. Temperature stays correct, so the alarm still works. Try another USB cable and port, then the ESP32 without the current sensor.
 - **Current.** It reads about 0.1 A with nothing connected, and has not been tested with a real load.
 - **The sensor type.** Read the number on the ACS712 chip (05B, 20A or 30A). The wrong setting makes the current wrong.
 
@@ -344,7 +344,7 @@ We then ran hardware (still the fake ESP32) and MATLAB at the same time. The web
 
 - [x] Scooter simulation in MATLAB and Simulink, with all 8 rides
 - [x] Breadboard circuit, with working temperature sensors and battery voltage
-- [x] MATLAB streams live to the website, on its own channel
+- [x] MATLAB streams live to the website, on its own channel (tested online on 12 December)
 - [x] Thermal AI retrained and tested
 - [x] Path tracker in the website
 - [x] New server, online at https://voltra-server.onrender.com
