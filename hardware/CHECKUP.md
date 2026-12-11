@@ -84,6 +84,16 @@ The heater side runs from the 12 V adapter, separate from the ESP32:
 | `a` | Automatic check-ups on or off |
 | `m` | CSV mode, for the website |
 
+**Set up the sensors once, in this order.** The settings from the old sketch don't carry over.
+
+| Command | What it does |
+|---|---|
+| `reset` | Forget all settings. (`r` alone means something else here: load back on.) |
+| `ref3.28` | The voltage you measure on the 3V3 pin |
+| `acs20` | The number on the current sensor chip: `acs5`, `acs20` or `acs30` |
+| `z` | Set current to zero. Nothing connected to the sensor. |
+| `v15.51` | The battery voltage you measure |
+
 Type `a` first while testing, so it doesn't start by itself.
 
 This code has been tested on a computer but **not yet on a real ESP32**.
@@ -142,4 +152,4 @@ If you change a number in `checkup.h`, change it once and redo all 15 runs. Tuni
 
 Start the bridge as usual. The check-up appears on the Home page by itself:
 
-    python hardware/esp32_bridge.py --server https://voltra-server.onrender.com --key YOUR_KEY
+    python hardware/esp32_bridge.py --online

@@ -19,7 +19,7 @@ export function History({ tele, settings, onPlay }: { tele: Telemetry; settings:
           ))}</ul>
         </section>
         <section>
-          <h2>Simulated rides</h2>
+          <h2>Saved rides</h2>
           <ul>{rides.map((r) => (
             <li key={r.id}><button className="card ride" onClick={() => onPlay(r.id)}>
               <span className={`ride-icon ${r.peak >= LIMITS.critical ? 'critical' : r.peak >= LIMITS.warm ? 'warning' : 'normal'}`}><Icon name="play" size={16} /></span>

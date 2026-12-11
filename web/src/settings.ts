@@ -1,7 +1,10 @@
 import { useState } from 'react'
 
+/** live = the ESP32. matlab = Simulink, streaming now. sim = rides saved in this site. */
+export type Source = 'live' | 'matlab' | 'sim'
+
 export type Settings = {
-  source: 'live' | 'sim'
+  source: Source
   server: string
   sound: boolean
   vibration: boolean
@@ -10,14 +13,16 @@ export type Settings = {
 
 const KEY = 'voltra-settings'
 
-/** A ?server= link wins, then saved settings, then the address set on Vercel. */
+/** A ?server= or ?source= link wins, then saved settings, then the address set on Vercel. */
 function load(): Settings {
   const built = (import.meta.env.VITE_SERVER_URL as string | undefined)?.trim() ?? ''
   const base: Settings = { source: built ? 'live' : 'sim', server: built, sound: true, vibration: true, fahrenheit: false }
   let saved: Partial<Settings> = {}
   try { saved = JSON.parse(localStorage.getItem(KEY) ?? '{}') } catch { /* keep defaults */ }
   const link = new URLSearchParams(location.search).get('server')?.trim()
-  return { ...base, ...saved, ...(link ? { source: 'live' as const, server: link } : {}) }
+  const asked = new URLSearchParams(location.search).get('source')
+  const source = asked === 'live' || asked === 'matlab' || asked === 'sim' ? asked : undefined
+  return { ...base, ...saved, ...(link ? { source: 'live' as const, server: link } : {}), ...(source ? { source } : {}) }
 }
 
 export function useSettings() {

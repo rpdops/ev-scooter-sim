@@ -58,7 +58,7 @@ We compared four ideas: this one, predictive cell balancing, shared EV charging 
 | Autumn | Circuit design in Proteus and Cirkit Designer, then the real breadboard with the ESP32. |
 | By 3 December | The Flutter app, now called VOLTRA, was on GitHub. |
 | 10 December | Laptop with the MATLAB files had died, so the simulation was rebuilt from scratch as an electric scooter. Same day: new website, AI models connected, new server. |
-| 11 December | Server and website online and connected. The battery check-up designed, simulated and coded. |
+| 11 December | Server and website online and connected. The battery check-up designed, simulated and coded. The real battery read correctly for the first time, about 15.5 V. |
 
 ### The decisions that shaped it
 
@@ -78,12 +78,12 @@ We compared four ideas: this one, predictive cell balancing, shared EV charging 
 
 | Proposed | Today |
 |---|---|
-| Temperature and current sensors on an ESP32 | Built. Temperature works. Battery voltage reads 0 V, and current is not confirmed. |
+| Temperature and current sensors on an ESP32 | Built. Temperature and battery voltage work. Current is not tested with a load yet. |
 | AI that warns before a fire | Working, tested on simulated faults only |
 | Second AI for range | **Changed.** Range comes from physics equations, not AI. |
 | Map-based route planner | **Partly done.** The map shows a live route and the next 10 seconds. It does not plan a trip to a destination. |
 | App with a live risk gauge | Done, as a website and a Flutter app |
-| Data from our own hardware | **Not yet.** Only short temperature logs. |
+| Data from our own hardware | **Not yet.** The battery can be read now. Next is recording it through the website. |
 | *(not proposed)* | **Added:** the battery check-up. Works in simulation. The rig is not built yet. |
 
 Say this openly if asked. Both changes have a reason: we had no real ride data to train a range AI, and the path tracker was the second model our team built.
@@ -98,7 +98,7 @@ Say this openly if asked. Both changes have a reason: we had no real ride data t
         |                                        |
       ESP32                                      |
         | USB cable                              |
-  Laptop: esp32_bridge.py                  replay_csv.m
+  Laptop: esp32_bridge.py            stream_to_website.m
         |                                        |
         +-------------------+--------------------+
                             | one reading every second
@@ -121,7 +121,7 @@ Say this openly if asked. Both changes have a reason: we had no real ride data t
   load off 60 s  -->  fan on 60 s  -->  result sent to the server
 ```
 
-Both sources send the same kind of reading, so the server and website do not care whether the battery is real or simulated. That is also our backup: if the hardware fails, MATLAB can feed the same website.
+Both sources send the same kind of reading, so the server and website do not care whether the battery is real or simulated. That is also our backup: if the hardware fails, MATLAB can feed the same website. They use separate channels, so both can run at once and the website switches between them.
 
 The website can also play saved simulated rides with no server at all.
 
@@ -183,9 +183,16 @@ Still to add, for the check-up:
 
 `esp32_bridge.py` runs on the laptop, passes each reading to the server, and saves a copy in `data/hardware/`.
 
-**The open problem: voltage reads 0 V.** The most likely cause is a missing ground wire between the BMS **P−** pad and the ESP32 **GND** pin. The BMS may also have shut its output off.
+**Working since 11 December:** all four temperature sensors, and battery voltage, which matches the multimeter at about 15.5 V.
 
-> **Safety: keep the battery disconnected until sir has checked it.** Some wiring steps in our old notes list the BMS wires in reverse order, which is dangerous. The temperature sensors are safe to run without it.
+**Still to check:**
+- **Power.** The ESP32 kept restarting because its 3.3 V supply dropped to about 2.9 V. It works now, but we don't know what fixed it. Leave it running for 10 minutes to be sure.
+- **Current.** It reads about 0.1 A with nothing connected, and has not been tested with a real load.
+- **The sensor type.** Read the number on the ACS712 chip (05B, 20A or 30A). The wrong setting makes the current wrong.
+
+If all the temperature sensors come loose, the website says so. It never shows an old reading as a live one.
+
+> **Safety: sir should check the BMS wiring before the battery is connected again.** Some wiring steps in our old notes list the BMS wires in reverse order, which is dangerous. The temperature sensors are safe to run without it.
 
 ### 4.3 Thermal AI (`model/` trains it, `server/` runs it)
 
@@ -207,7 +214,7 @@ This is called an *autoencoder*. Its main advantage is that it never needs to se
 
 The AI alone cannot set off the critical alarm. It also needs real heat or a failed check-up, so one strange reading cannot cause panic. The fixed limits still work if the AI misses something.
 
-**It needs battery voltage.** Below 5 V it assumes no battery is connected and uses only the fixed limits. So until the 0 V problem is fixed, the hardware demo shows fixed limits, not the AI.
+**It needs battery voltage.** Below 5 V it assumes no battery is connected and uses only the fixed limits. The battery now reads about 15.5 V, so the AI can run on the real hardware.
 
 ### 4.4 Battery check-up (`hardware/ev_monitor/`)
 
@@ -237,7 +244,7 @@ It runs on the phone itself, so the GPS position is never sent to our server.
 
 ### 4.6 Server (`server/`)
 
-A small FastAPI program. It receives each reading, runs the AI, and gives the result to the website. A secret key (`INGEST_KEY`) stops strangers from sending fake readings.
+A small FastAPI program. It receives each reading, runs the AI, and gives the result to the website. Hardware and MATLAB each have their own channel, with their own copy of the AI. A secret key (`INGEST_KEY`) stops strangers from sending fake readings.
 
 It replaces the October server, which had no trained model with it. If a newer team server turns up, we can compare them after the demo.
 
@@ -248,9 +255,17 @@ It replaces the October server, which had no trained model with it. If a newer t
 | Home | Charge, fire risk, temperature, rate of rise, time to 60 °C, live charts, battery check-up |
 | Trip | "Can I make it?" range calculator, and the live route map |
 | History | Past alerts, and all 11 simulated rides to replay |
-| Settings | Live or simulated, server address, sound, units |
+| Settings | Server address, sound, units |
 
-The badge at the top always says where the data comes from: **Live**, **Simulated** or **Offline**.
+The switch at the top chooses where the readings come from:
+
+| Choice | What it shows |
+|---|---|
+| **Hardware** | The real battery, through the ESP32 |
+| **MATLAB** | The Simulink model, running now |
+| **Saved rides** | Simulated rides stored in the website. Needs no server. |
+
+A green dot means readings are coming in right now.
 
 ### 4.8 Flutter app (`app/`)
 
@@ -314,6 +329,11 @@ In simulated tests at 50 km/h, the 10-second prediction was about 6 m off on str
 
 A fake ESP32 (a program that behaves like the real one) sent the internal-short ride through the bridge, server and website. The website showed "Live", and the AI warned at 33 °C. The check-up then started by itself, found the damaged cell, and the alarm went critical at 37 °C instead of 60 °C.
 
+We then ran hardware (still the fake ESP32) and MATLAB at the same time. The website switched between them without mixing them up:
+
+- **MATLAB:** the Simulink model ran live, and the AI warned at 272 s, the same as before.
+- **Hardware:** 10 minutes of idle readings with realistic sensor noise gave no false alarms. Warming the sensor by 3 °C, like a finger would, made the AI warn within about 10 seconds.
+
 **The real ESP32 has not been tested with it yet.**
 
 ---
@@ -323,13 +343,14 @@ A fake ESP32 (a program that behaves like the real one) sent the internal-short 
 ### Done
 
 - [x] Scooter simulation in MATLAB and Simulink, with all 8 rides
-- [x] Breadboard circuit, with working temperature sensors
+- [x] Breadboard circuit, with working temperature sensors and battery voltage
+- [x] MATLAB streams live to the website, on its own channel
 - [x] Thermal AI retrained and tested
 - [x] Path tracker in the website
 - [x] New server, online at https://voltra-server.onrender.com
 - [x] Battery check-up: simulated, coded, and shown on the website
 - [x] USB bridge, tested with a fake ESP32
-- [x] Website online on Vercel, connected to the server on Render. Both have the latest code.
+- [x] Website online on Vercel, connected to the server on Render
 - [x] Flutter app online on GitHub Pages
 
 ### Left: must do before the 14th
@@ -339,7 +360,7 @@ A fake ESP32 (a program that behaves like the real one) sent the internal-short 
 | 1 | Upload the new ESP32 code and do the finger test. **It has never been compiled for a real ESP32, so do this first.** | Hardware team | 30 min |
 | 2 | Run the bridge, so the website goes live | Hardware team, with Rudra | 30 min |
 | 3 | Build the check-up rig and do the 15 runs | Hardware team | 4 h |
-| 4 | Fix the 0 V reading, with sir checking the BMS | Hardware team + sir | 1–2 h |
+| 4 | Leave the ESP32 running for 10 minutes with no restarts, then test current with a real load, with sir | Hardware team + sir | 1 h |
 | 5 | Try the live route outdoors on a real phone | Anyone | 10 min |
 | 6 | Update the slides (see below) | Everyone | 2 h |
 | 7 | Record a backup video of the full demo | Rudra | 20 min |
@@ -385,28 +406,31 @@ Steps for 1 and 3 are in [hardware/CHECKUP.md](hardware/CHECKUP.md), and for 2 i
 
 1. Open the Render server address. The free server sleeps when unused and can take about a minute to wake.
 2. Plug in the ESP32. **Close the Arduino Serial Monitor**, because only one program can use the USB port.
-3. Start the bridge.
+3. Start the bridge: `python hardware/esp32_bridge.py --online`
+4. Open MATLAB in the `matlab` folder, and type `stream_to_website('short', 225)` without pressing Enter.
 
-### What to show (about 4 minutes)
+### What to show (about 6 minutes)
 
 | Step | Do this | Say this |
 |---|---|---|
-| 1 | Open the site. If it says "Not connected", click **Show a simulated ride**. | "This is a healthy scooter battery." |
-| 2 | Scroll down and click **Cell fault**. Wait 10 s. | "The AI is worried, but the battery is at only 33 °C. So is it really broken? Let's ask it." |
-| 3 | The check-up runs, then the red alert at about 22 s | "We switched the load off and it kept heating. A healthy battery can't do that. One cell is damaged." |
-| 4 | Close the alert and click **Hard riding**. Wait 30 s. | "This one is hotter, 41 °C, but it cools down. It's fine. A normal temperature alarm gets these two backwards." |
-| 5 | Show the real rig, or the finger test | "And here is the same test on our hardware." |
-| 6 | Trip > Live route > simulated ride | "Our second AI cleans GPS and predicts the next 10 seconds." |
+| 1 | Click **Hardware** at the top | "This is our real battery, live." |
+| 2 | Touch a temperature sensor for 20 s | "It's under 35 °C, but the AI already noticed it heating too fast." |
+| 3 | Click **MATLAB**, then press Enter in MATLAB | "We can't burn a real battery, so this is our Simulink model failing, live. Same server, same AI." It warns after about 47 s. |
+| 4 | Click **Saved rides** | "Now the new part: how we find out why a battery is hot." |
+| 5 | Scroll down and click **Cell fault**. Wait 10 s. | "The AI is worried, but the battery is at only 33 °C. So is it really broken? Let's ask it." |
+| 6 | The check-up runs, then the red alert at about 22 s | "We switched the load off and it kept heating. A healthy battery can't do that. One cell is damaged." |
+| 7 | Close the alert and click **Hard riding**. Wait 30 s. | "This one is hotter, 41 °C, but it cools down. It's fine. A normal temperature alarm gets these two backwards." |
+| 8 | Show the check-up rig, if it is built | "And here is the same test on our hardware." |
+| 9 | Trip > Live route > simulated ride | "Our second AI cleans GPS and predicts the next 10 seconds." |
 
-The demos play at 5× speed, so say that too.
-
-For step 5, set **Settings** to live first.
+The saved rides play at 5× speed, so say that too.
 
 ### If something breaks
 
 | Problem | Do this |
 |---|---|
-| Hardware won't connect | Stay on the simulated rides. The story is the same. |
+| Hardware won't connect | Start at step 3. The story is the same. |
+| MATLAB won't connect | Skip step 3. The saved rides came from the same model. |
 | Render is slow or down | Run the server on the laptop, and set the site's server to `http://localhost:8000` |
 | Website won't open, but other sites do | The network is probably blocking `vercel.app`. Use a phone hotspot. |
 | Hotspot doesn't help either | Run the site on the laptop: `cd web`, then `npm install` and `npm run dev`. Open `http://localhost:5173/?server=https://voltra-server.onrender.com` |
@@ -458,8 +482,8 @@ As extra heat in one cell that ramps up, with different strengths and start time
 **Is the range prediction AI?**
 No. It uses physics: rolling, air drag, hills, stop-and-go, and lights. Training an AI needs real ride data, which we don't have yet.
 
-**Why does the hardware show 0 V?**
-A wiring fault, most likely a missing common ground. We left the battery disconnected for safety. *(Update this if it gets fixed.)*
+**Is this screen real or simulated?**
+The switch at the top says which. **Hardware** is the real battery. **MATLAB** and **Saved rides** are simulated. All three use the same AI.
 
 **Can this go on a real scooter?**
 Not yet. It is a proof of concept. A real one needs more sensors, proper insulation, a board that runs without a laptop, and safety testing.
@@ -470,7 +494,7 @@ Not yet. It is a proof of concept. A real one needs more sensors, proper insulat
 
 - **"It prevents fires."** It gives an earlier warning in simulation.
 - **"100% accurate."** It caught 60 of 60 *simulated* faults.
-- **"Tested on our battery."** Only the temperature sensors have been tested.
+- **"The AI is tested on our battery."** The sensors read it correctly, but the AI has not run on it yet. *(Update this once it has.)*
 - **"AI range prediction."** Range is physics.
 - **"No false alarms ever."** None in 60 ordinary rides, but the AI warned on 52 of 200 hard rides that had no fault. The check-up cleared all 52.
 - **"Nobody has ever done this."** Say "we did not find it in our search".

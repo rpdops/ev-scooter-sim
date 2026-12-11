@@ -17,8 +17,8 @@ export function SettingsPage({ settings, update }: { settings: Settings; update:
       const res = await fetch(`${serverUrl(a)}/api/latest`, { signal: AbortSignal.timeout(5000), headers })
       if (!res.ok) throw new Error()
       const j = await res.json()
-      update({ server: a, source: 'live' })
-      setResult({ ok: true, text: Object.keys(j).length ? 'Connected. Readings are coming in.' : 'Connected. Waiting for the hardware to send a reading.' })
+      update({ server: a, source: settings.source === 'sim' ? 'live' : settings.source })
+      setResult({ ok: true, text: Object.keys(j).length ? 'Connected.' : 'Connected. Waiting for the hardware to send a reading.' })
     } catch { setResult({ ok: false, text: 'Could not reach that server. Is it running?' }) }
     setBusy(false)
   }
@@ -26,8 +26,7 @@ export function SettingsPage({ settings, update }: { settings: Settings; update:
   return (
     <div className="page settings">
       <h1>Settings</h1>
-      <section><h2>Battery data</h2><div className="card">
-        <div className="block"><Choice label="Battery data" options={[['live', 'Live hardware'], ['sim', 'Simulated ride']]} value={settings.source} onChange={(source) => update({ source })} /></div>
+      <section><h2>Server</h2><div className="card">
         <form className="block" onSubmit={(e) => { e.preventDefault(); connect() }}>
           <label htmlFor="server">Server address</label>
           <div className="field"><input id="server" value={address} onChange={(e) => setAddress(e.target.value)} placeholder="https://your-server" autoCapitalize="off" autoCorrect="off" spellCheck={false} />

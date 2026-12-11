@@ -27,9 +27,33 @@ Import this repo at vercel.com/new and set **Root Directory** to `web`. Every pu
 1. Sign in at [render.com](https://render.com) with GitHub. Choose **New > Blueprint** and pick this repo. Render reads `render.yaml` and sets everything up.
 2. Open the new service. Copy its `https://...onrender.com` address, and `INGEST_KEY` from its Environment page.
 3. On Vercel, set `VITE_SERVER_URL` to that address and redeploy.
-4. Start the hardware: `python hardware/esp32_bridge.py --server https://... --key YOUR_KEY`
+4. Send it readings: see "Show it live" below.
 
 Keep the key private: anyone who has it can send fake readings. The free server sleeps when nobody uses it, so open its address a minute before a demo.
+
+## Show it live
+
+The switch at the top of the website has three choices. A green dot means readings are coming in.
+
+| Choice | Where the readings come from |
+|---|---|
+| **Hardware** | The real battery, through the ESP32 |
+| **MATLAB** | The Simulink model, running now |
+| **Saved rides** | Stored in the website. Needs no server. |
+
+Hardware and MATLAB both go through the server and the same AI. They can run at the same time, on different laptops.
+
+**Hardware.** Plug in the ESP32, close the Arduino Serial Monitor, then:
+
+    python -m pip install pyserial
+    python hardware/esp32_bridge.py --online
+
+**MATLAB.** In MATLAB, from the `matlab` folder:
+
+    stream_to_website                 % a normal city ride
+    stream_to_website('short', 225)   % a cell fails: the AI warns 47 seconds in
+
+Both ask for the server key. It is `INGEST_KEY`, on the Environment page of the Render service. On a Mac, type `python3` instead of `python`.
 
 ## Flutter app on GitHub Pages
 
@@ -38,22 +62,17 @@ GitHub builds and publishes the app whenever `app/` changes. With no server addr
 - To connect it for everyone: add a repository variable called `SERVER_URL` (Settings > Secrets and variables > Actions > Variables), then run the "Publish website" action again. The address must start with `https`.
 - To connect it once: add `?server=https://your-server` to the end of the website link.
 
-## Live hardware
+## Without internet
 
-Everything on one laptop. Start the server:
+The server can run on the laptop instead:
 
     cd server
     python -m pip install -r requirements.txt
     python -m uvicorn main:app --host 0.0.0.0 --port 8000
 
-Plug in the ESP32, close the Arduino Serial Monitor, and in a second terminal run:
+Then run `python hardware/esp32_bridge.py` without `--online`. For MATLAB, first run `setenv('EV_SERVER', 'http://127.0.0.1:8000')`. Set the website's server address to `http://localhost:8000` in Settings.
 
-    python -m pip install pyserial
-    python hardware/esp32_bridge.py
-
-Then set the website's server address to `http://localhost:8000` in Settings.
-
-Add `--server https://your-server --key YOUR_KEY` if the server is online. Every reading is also saved in `data/hardware/`.
+Every hardware reading is also saved in `data/hardware/`.
 
 ## Battery check-up
 
@@ -73,9 +92,7 @@ In MATLAB, from the `matlab` folder:
 | `load_scenario(7); open_system('scooter_model')` | Opens ride 7 in Simulink, then press Run |
 | `check_model` | Checks that Simulink and the script agree |
 | `build_scooter_model` | Rebuilds the Simulink model from code |
-| `replay_csv('condition_high_temperature_gradient', 230)` | Streams a ride to the backend, starting at 230 s |
-
-For `replay_csv`, start the server first. If it is not on this laptop, run `setenv('EV_SERVER', 'https://...')` and `setenv('EV_KEY', '...')` in MATLAB.
+| `stream_to_website('short', 225)` | Runs Simulink and shows it on the website, from 225 s |
 
 ## How it works
 

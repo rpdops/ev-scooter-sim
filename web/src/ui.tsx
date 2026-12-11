@@ -31,10 +31,10 @@ export function Toggle({ label, value, onChange }: { label: string; value: boole
   )
 }
 
-export function Choice<T extends string | number | boolean>({ options, value, onChange, label }: { options: [T, string][]; value: T; onChange: (v: T) => void; label: string }) {
+export function Choice<T extends string | number | boolean>({ options, value, onChange, label }: { options: [T, string, boolean?][]; value: T; onChange: (v: T) => void; label: string }) {
   return (
     <div className="choice" role="group" aria-label={label}>
-      {options.map(([v, text]) => <button key={String(v)} aria-pressed={v === value} onClick={() => onChange(v)}>{text}</button>)}
+      {options.map(([v, text, on]) => <button key={String(v)} aria-pressed={v === value} onClick={() => onChange(v)}>{text}{on && <i className="sending" role="img" aria-label=", sending now" />}</button>)}
     </div>
   )
 }

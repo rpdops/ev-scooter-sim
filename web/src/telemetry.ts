@@ -33,6 +33,7 @@ export type Sample = {
   reason: Reason
   charging: boolean
   check: Check | null
+  ride: string | null    // name of the simulated ride, if it is one
 }
 
 export type Link = 'connecting' | 'live' | 'offline' | 'sim'
@@ -94,7 +95,7 @@ export function fromServer(j: Record<string, unknown>, x: number, past: Sample[]
     soc: volts < 5 ? null : num(j.soc),
     toCritical: verdict.level === 'critical' ? 0 : verdict.level === 'normal' ? null : minutes !== null && minutes <= 60 && rate > 0 ? minutes * 60 : timeLeft(temp, rate),
     riskFrom: check?.phase === 'done' && check.verdict !== 'unsure' ? 'Battery check-up' : j.risk_source === 'ai' ? 'AI model' : j.risk_source === 'warming up' ? 'AI is warming up' : j.risk_source === 'rules' ? 'Fixed limits only' : 'From the server',
-    charging: j.charging === true, check,
+    charging: j.charging === true, check, ride: typeof j.ride === 'string' ? j.ride : null,
     ...verdict,
   }
 }
@@ -110,7 +111,7 @@ function fromRide(d: RideData, k: number): Sample {
   return {
     x: d.t[k], temp, rate, ambient: d.ambient[k], volts: d.volts[k], amps: d.amps[k], watts: d.watts[k],
     heat: d.heat[k], soc: d.soc[k], risk, toCritical: verdict.level === 'critical' ? 0 : verdict.level === 'normal' ? null : timeLeft(temp, rate),
-    riskFrom: check?.phase === 'done' ? 'Battery check-up' : k < 29 ? 'AI is warming up' : 'AI model', charging: false, check, ...verdict,
+    riskFrom: check?.phase === 'done' ? 'Battery check-up' : k < 29 ? 'AI is warming up' : 'AI model', charging: false, check, ride: null, ...verdict,
   }
 }
 
@@ -149,9 +150,11 @@ export function useTelemetry(settings: Settings) {
     lastPopup.current = { warning: 0, critical: 0 }
   }, [])
 
-  // Live hardware, through the server
+  // Live readings, through the server: from the ESP32 or from MATLAB
   useEffect(() => {
-    if (source !== 'live') return
+    if (source === 'sim') return
+    const channel = source === 'matlab' ? 'matlab' : 'hardware'
+    const silent = source === 'matlab' ? 'MATLAB is not streaming. Run stream_to_website in MATLAB.' : 'The server is on, but the hardware is not sending readings.'
     reset()
     setLink('connecting')
     if (!server) { setLink('offline'); setProblem('Add the server address in Settings.'); return }
@@ -161,21 +164,27 @@ export function useTelemetry(settings: Settings) {
     const poll = async () => {
       try {
         const headers: HeadersInit = server.includes('ngrok') ? { 'ngrok-skip-browser-warning': '1' } : {}
-        const res = await fetch(`${serverUrl(server)}/api/latest`, { signal: AbortSignal.timeout(3000), headers, cache: 'no-store' })
+        const res = await fetch(`${serverUrl(server)}/api/latest?source=${channel}`, { signal: AbortSignal.timeout(3000), headers, cache: 'no-store' })
         if (!res.ok) throw new Error(`The server answered with error ${res.status}.`)
         const j = await res.json() as Record<string, unknown>
         if (stopped) return
-        // The server repeats its last reading after the hardware stops. Skip repeats.
-        if (Object.keys(j).length && (j.timestamp === undefined || j.timestamp !== stamp)) {
+        if (typeof j.problem === 'string') {
+          setLink('offline'); setProblem(j.problem)
+          timer = window.setTimeout(poll, 1000)
+          return
+        }
+        // The server keeps its last reading after the sender stops. Skip repeats and old ones.
+        const old = (num(j.age_s) ?? 0) > 5 || (channel === 'matlab' && j.source !== 'matlab')
+        if (!old && num(j.temperature) !== null && (j.timestamp === undefined || j.timestamp !== stamp)) {
           stamp = j.timestamp
           const s = fromServer(j, Date.now() / 1000, history)
           history.push(s)
           if (history.length > KEEP) history.shift()
           lastNew = Date.now()
           setSamples([...history]); setLink('live'); setProblem('')
-          notice(s, false)
+          notice(s, channel === 'matlab')
         } else if (Date.now() - lastNew > 5000) {
-          setLink('offline'); setProblem('The server is on, but the hardware is not sending readings.')
+          setLink('offline'); setProblem(silent)
         }
       } catch (err) {
         if (stopped) return
@@ -220,6 +229,23 @@ export function useTelemetry(settings: Settings) {
 
   const play = useCallback((id: string, speed = 1, from = 0) => setPlaying((p) => ({ id, speed, from, run: p.run + 1 })), [])
   return { samples, latest: samples.at(-1) ?? null, link, problem, playing, play, events, popup, closePopup: () => setPopup(null) }
+}
+
+/** Which senders are sending right now, for the dots on the source switch. */
+export function useSenders(server: string) {
+  const [senders, set] = useState({ hardware: false, matlab: false })
+  useEffect(() => {
+    if (!server || isBlocked(server)) return
+    let stopped = false
+    const look = () => fetch(`${serverUrl(server)}/api/sources`, { signal: AbortSignal.timeout(4000), cache: 'no-store' })
+      .then((r) => r.ok ? r.json() : Promise.reject())
+      .then((j) => { if (!stopped) set({ hardware: j.hardware === true, matlab: j.matlab === true }) })
+      .catch(() => { if (!stopped) set({ hardware: false, matlab: false }) })
+    look()
+    const timer = window.setInterval(look, 4000)
+    return () => { stopped = true; clearInterval(timer) }
+  }, [server])
+  return senders
 }
 
 export type Telemetry = ReturnType<typeof useTelemetry>

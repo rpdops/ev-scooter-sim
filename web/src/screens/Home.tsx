@@ -9,6 +9,9 @@ import { CheckCard } from './CheckCard'
 // Each demo starts shortly before the AI's warning.
 const DEMOS = [['fault', 'Cell fault', 225], ['hard', 'Hard riding', 5], ['blocked', 'Blocked cooling', 30]] as const
 
+/** toFixed, but never "-0.0" */
+const plain = (v: number, digits: number) => (Number(v.toFixed(digits)) || 0).toFixed(digits)
+
 export function Home({ tele, settings, onSimulate }: { tele: Telemetry; settings: Settings; onSimulate: () => void }) {
   const { latest: s, link, samples, problem, playing } = tele
   const [minutes, setMinutes] = useState(5)
@@ -32,8 +35,8 @@ export function Home({ tele, settings, onSimulate }: { tele: Telemetry; settings
         {!off && <strong className="action">{copy.action}</strong>}
       </section>
 
-      {link === 'offline' && settings.source === 'live' && (
-        <button className="primary" onClick={onSimulate}><Icon name="play" size={18} />Show a simulated ride</button>
+      {link === 'offline' && settings.source !== 'sim' && (
+        <button className="primary" onClick={onSimulate}><Icon name="play" size={18} />Play a saved ride</button>
       )}
       {!off && s?.check && <CheckCard check={s.check} rateScale={rateScale} unit={unit} />}
       </div>
@@ -47,8 +50,8 @@ export function Home({ tele, settings, onSimulate }: { tele: Telemetry; settings
         <Scooter level={level} off={off} />
         <dl className="strip">
           <div><dt>Voltage</dt><dd>{s ? `${s.volts.toFixed(1)} V` : '--'}</dd></div>
-          <div><dt>Current</dt><dd>{s ? `${s.amps.toFixed(1)} A` : '--'}</dd></div>
-          <div><dt>Power</dt><dd>{s ? `${s.watts.toFixed(0)} W` : '--'}</dd></div>
+          <div><dt>Current</dt><dd>{s ? `${plain(s.amps, 1)} A` : '--'}</dd></div>
+          <div><dt>Power</dt><dd>{s ? `${plain(s.watts, 0)} W` : '--'}</dd></div>
         </dl>
       </section>
 

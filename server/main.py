@@ -1,7 +1,9 @@
 """VOLTRA server.
 
-ESP32 (hardware/esp32_bridge.py) or MATLAB (replay_csv) sends readings here.
-The thermal AI scores each one, and the website and app read the result.
+Two things can send readings here, each on its own channel:
+  hardware   the ESP32, through hardware/esp32_bridge.py
+  matlab     the Simulink model, through matlab/stream_to_website.m
+The thermal AI scores every reading, and the website shows the result.
 
 Run:  python -m uvicorn main:app --host 0.0.0.0 --port 8000
 
@@ -14,7 +16,7 @@ from collections import deque
 from datetime import datetime, timezone
 from typing import Literal
 
-from fastapi import FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -22,6 +24,7 @@ from thermal_ai import ThermalAI, after_checkup, seconds_to_critical
 
 INGEST_KEY = os.getenv("INGEST_KEY", "")
 GAP_S = 5              # after a break this long, the AI starts a fresh window
+Source = Literal["hardware", "matlab"]
 CHARGING_AFTER_S = 30  # braking also pushes current in, but never for this long
 
 Num = lambda **k: Field(allow_inf_nan=False, **k)
@@ -46,17 +49,44 @@ class Reading(BaseModel):
     temperature_gradient: float = Num()  # degrees C per second
     heat_generation: float = Num()
     check: Check | None = None
+    source: Source = "hardware"
+    t: float | None = Field(default=None, allow_inf_nan=False)  # the sender's clock, seconds
+    ride: str | None = Field(default=None, max_length=60)       # which simulated ride this is
+
+
+class Problem(BaseModel):
+    """The sender is running but has no reading, for example when the sensors come loose."""
+    source: Source = "hardware"
+    message: str = Field(max_length=120)
 
 
 app = FastAPI(title="VOLTRA server")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
-ai = ThermalAI()
-latest: dict = {}
-samples: deque = deque(maxlen=600)
-clients: set[WebSocket] = set()
-last_reading = 0.0
-charging_since: float | None = None
+class Channel:
+    """Everything the server remembers about one sender."""
+
+    def __init__(self):
+        self.ai = ThermalAI()
+        self.latest: dict = {}
+        self.samples: deque = deque(maxlen=600)
+        self.clients: set[WebSocket] = set()
+        self.last_reading = -1e9
+        self.last_t: float | None = None
+        self.charging_since: float | None = None
+        self.problem = ""
+        self.problem_at = -1e9
+
+    def age(self):
+        return round(time.monotonic() - self.last_reading, 1) if self.latest else None
+
+
+channels: dict[str, Channel] = {"hardware": Channel(), "matlab": Channel()}
+
+
+def check_key(x_api_key: str = Header(default="")):
+    if INGEST_KEY and not hmac.compare_digest(x_api_key.encode(), INGEST_KEY.encode()):
+        raise HTTPException(401, "Wrong or missing key")
 
 
 def level(risk: float, temp: float) -> str:
@@ -65,19 +95,18 @@ def level(risk: float, temp: float) -> str:
     return "warning" if risk >= 0.4 or temp >= 45 else "normal"
 
 
-@app.post("/api/ingest")
-async def ingest(r: Reading, x_api_key: str = Header(default="")):
-    global latest, last_reading, charging_since
-    if INGEST_KEY and not hmac.compare_digest(x_api_key.encode(), INGEST_KEY.encode()):
-        raise HTTPException(401, "Wrong or missing key")
+@app.post("/api/ingest", dependencies=[Depends(check_key)])
+async def ingest(r: Reading):
+    ch = channels[r.source]
     now = time.monotonic()
-    if now - last_reading > GAP_S:
-        ai.reset()
-        charging_since = None
-    last_reading = now
-    charging_since = (charging_since or now) if r.current < -0.5 else None
+    restarted = r.t is not None and ch.last_t is not None and r.t < ch.last_t
+    if now - ch.last_reading > GAP_S or restarted:
+        ch.ai.reset()
+        ch.charging_since = None
+    ch.last_reading, ch.last_t, ch.problem_at = now, r.t, -1e9
+    ch.charging_since = (ch.charging_since or now) if r.current < -0.5 else None
 
-    risk, source = ai.score({
+    risk, risk_source = ch.ai.score({
         "voltage_V": r.voltage, "current_A": r.current, "power_W": r.power,
         "cell_temperature_C": r.cell_temperature, "ambient_temperature_C": r.ambient_temperature,
         "temperature_gradient_C": r.temperature_gradient, "heat_generation_W": r.heat_generation,
@@ -85,55 +114,75 @@ async def ingest(r: Reading, x_api_key: str = Header(default="")):
     if r.check:
         risk = after_checkup(risk, r.cell_temperature, r.temperature_gradient, r.check.verdict)
     left = seconds_to_critical(r.cell_temperature, r.temperature_gradient)
-    latest = {
+    ch.latest = {
+        "source": r.source, "ride": r.ride,
         "soc": round(r.soc, 2), "voltage": round(r.voltage, 2), "current": round(r.current, 2),
         "power": round(r.power, 2), "temperature": round(r.cell_temperature, 2),
         "ambient_temperature": round(r.ambient_temperature, 2),
         "temperature_gradient": round(r.temperature_gradient, 4),
         "heat_generation": round(r.heat_generation, 3),
-        "risk_probability": round(risk, 4), "risk_source": source,
+        "risk_probability": round(risk, 4), "risk_source": risk_source,
         "time_to_critical_min": None if left is None else round(left / 60, 2),
         "status": level(risk, r.cell_temperature),
-        "charging": charging_since is not None and now - charging_since >= CHARGING_AFTER_S,
+        "charging": ch.charging_since is not None and now - ch.charging_since >= CHARGING_AFTER_S,
         "check": r.check.model_dump() if r.check else None,
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
-    samples.append(latest)
-    for ws in list(clients):
+    ch.samples.append(ch.latest)
+    for ws in list(ch.clients):
         try:
-            await ws.send_json(latest)
+            await ws.send_json(ch.latest)
         except Exception:
-            clients.discard(ws)
-    return latest
+            ch.clients.discard(ws)
+    return ch.latest
+
+
+@app.post("/api/problem", dependencies=[Depends(check_key)])
+async def report_problem(p: Problem):
+    ch = channels[p.source]
+    ch.problem, ch.problem_at = p.message, time.monotonic()
+    return {"ok": True}
 
 
 @app.get("/")
 @app.get("/health")
 async def health():
-    return {"ok": True, "has_readings": bool(latest)}
+    return {"ok": True, "has_readings": any(c.latest for c in channels.values())}
 
 
 @app.get("/api/latest")
 @app.get("/live")
-async def get_latest():
-    return latest
+async def get_latest(source: Source = "hardware"):
+    """The newest reading, or {} if there has never been one. age_s says how old it is."""
+    ch = channels[source]
+    reply = {**ch.latest, "age_s": ch.age()} if ch.latest else {}
+    if time.monotonic() - ch.problem_at < GAP_S:
+        reply["problem"] = ch.problem
+    return reply
+
+
+@app.get("/api/sources")
+async def sources():
+    """Which senders are sending right now."""
+    return {name: ch.age() is not None and ch.age() < GAP_S for name, ch in channels.items()}
 
 
 @app.get("/api/history")
-async def history():
-    return {"samples": list(samples)}
+async def history(source: Source = "hardware"):
+    return {"samples": list(channels[source].samples)}
 
 
 @app.websocket("/ws/live")
-async def live(ws: WebSocket):
+async def live(ws: WebSocket, source: Source = "hardware"):
+    ch = channels[source]
     await ws.accept()
-    clients.add(ws)
+    ch.clients.add(ws)
     try:
-        if latest:
-            await ws.send_json(latest)
+        if ch.latest:
+            await ws.send_json(ch.latest)
         while True:
             await ws.receive_text()
     except WebSocketDisconnect:
         pass
     finally:
-        clients.discard(ws)
+        ch.clients.discard(ws)

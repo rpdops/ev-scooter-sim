@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import rides from './rides.json'
-import { COPY, formatLeft, useTelemetry, type AlertEvent } from './telemetry'
-import { showTemp, useSettings } from './settings'
-import { Brand, Icon } from './ui'
+import { COPY, formatLeft, useSenders, useTelemetry, type AlertEvent } from './telemetry'
+import { showTemp, useSettings, type Source } from './settings'
+import { Brand, Choice, Icon } from './ui'
 import { Home } from './screens/Home'
 import { Trip } from './screens/Trip'
 import { History } from './screens/History'
@@ -14,6 +14,7 @@ const NAV: [Screen, string, string][] = [['home', 'home', 'Home'], ['trip', 'rou
 export default function App() {
   const [settings, update] = useSettings()
   const tele = useTelemetry(settings)
+  const senders = useSenders(settings.server)
   const [screen, setScreen] = useState<Screen>('home')
   const { link, playing, popup, latest } = tele
 
@@ -21,7 +22,8 @@ export default function App() {
   const go = (s: Screen) => { setScreen(s); tele.closePopup() }
 
   const ride = rides.find((r) => r.id === playing.id)?.name
-  const badge = link === 'live' ? 'Live' : link === 'sim' ? 'Simulated' : link === 'offline' ? 'Offline' : 'Connecting'
+  const matlab = settings.source === 'matlab' && link === 'live'
+  const badge = matlab ? 'MATLAB live' : link === 'live' ? 'Hardware live' : link === 'sim' ? 'Simulated' : link === 'offline' ? 'Offline' : 'Connecting'
 
   return (
     <div className="shell">
@@ -34,8 +36,11 @@ export default function App() {
       <main>
         <header className="top">
           <Brand />
-          <div className="feed"><span className={`badge ${link}`}><i />{badge}</span>
+          <div className="feed"><span className={`badge ${matlab ? 'sim' : link}`}><i />{badge}</span>
+            {matlab && latest?.ride && <small>{latest.ride}</small>}
             {link === 'sim' && <small>{ride}{playing.speed > 1 ? `, ${playing.speed}× speed` : ''}</small>}</div>
+          <div className="sources"><Choice<Source> label="Where the battery data comes from" value={settings.source} onChange={(source) => update({ source })}
+            options={[['live', 'Hardware', senders.hardware], ['matlab', 'MATLAB', senders.matlab], ['sim', 'Saved rides']]} /></div>
         </header>
         {screen === 'home' && <Home tele={tele} settings={settings} onSimulate={() => update({ source: 'sim' })} />}
         {screen === 'trip' && <Trip soc={link === 'live' || link === 'sim' ? latest?.soc ?? null : null} />}

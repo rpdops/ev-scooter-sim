@@ -12,6 +12,7 @@
 #include <OneWire.h>
 #include <DallasTemperature.h>
 #include <Preferences.h>
+#include <esp_system.h>
 #include "checkup.h"
 
 // ================= PINS =================
@@ -38,11 +39,9 @@ const float START_TEMP_C = 45.0;   // battery this hot
 const float START_RATE   = 0.05;   // or heating this fast, degC per second
 const int   REST_S       = 180;    // seconds between automatic check-ups
 
-// ================= CALIBRATION (same as before) =================
-const float VREF          = 3.30;   // measure the ESP32 3V3 pin and enter it
-const float ACS_VCC       = 4.70;   // measure the ESP32 5V pin and enter it
-const float ACS_SENS_BASE = 0.185;  // 5A module 0.185, 20A 0.100, 30A 0.066
-const float ACS_SENS      = ACS_SENS_BASE * (ACS_VCC / 5.0);
+// ================= CALIBRATION =================
+// Set these by typing commands, not by editing: see printHelp(). They are saved on the ESP32.
+const float ACS_VCC       = 4.60;   // measure the ESP32 VIN pin and enter it
 const float ACS_DIV       = 1.5;    // (10k + 20k) / 20k
 const float CURRENT_SIGN  = 1.0;
 const float DEADBAND_A    = 0.05;
@@ -77,8 +76,11 @@ const int GRAD_WINDOW = 10;          // seconds
 float cellHist[GRAD_WINDOW];
 int histCount = 0, histIdx = 0;
 
-float lastGood[4] = {25, 25, 25, 25};
-int badCount[4]   = {0, 0, 0, 0};
+float temps[4]   = {NAN, NAN, NAN, NAN};   // smoothed
+int badCount[4]  = {3, 3, 3, 3};           // missed readings in a row. 3 = not answering
+int deadSeconds  = 0;                      // how long every sensor has been silent
+float vref         = 3.30;                 // the 3V3 pin, measured: "ref3.28"
+int   acsAmps      = 20;                   // current sensor type: "acs5", "acs20" or "acs30"
 float acsZeroV     = 2.35;
 float vpackCal     = 1.00;
 float currentScale = 1.00;
@@ -103,13 +105,18 @@ int readMCP3008(uint8_t ch) {
 float readChannelVolts(uint8_t ch, int samples = 32) {
   long sum = 0;
   for (int i = 0; i < samples; i++) sum += readMCP3008(ch);
-  return (sum / (float)samples) / 1023.0 * VREF;
+  return (sum / (float)samples) / 1023.0 * vref;
 }
 
 // ================= MEASUREMENTS =================
+float acsVoltsPerAmp() {
+  float base = acsAmps == 5 ? 0.185 : acsAmps == 30 ? 0.066 : 0.100;
+  return base * ACS_VCC / 5.0;
+}
+
 float readCurrentRaw(int samples = 32) {
   float vSensor = readChannelVolts(CH_CURRENT, samples) * ACS_DIV;
-  return CURRENT_SIGN * (vSensor - acsZeroV) / ACS_SENS;
+  return CURRENT_SIGN * (vSensor - acsZeroV) / acsVoltsPerAmp();
 }
 
 float readCurrentA() {
@@ -119,6 +126,39 @@ float readCurrentA() {
 
 float readPackVoltage() {
   return readChannelVolts(CH_VPACK) * VPACK_DIV * vpackCal;
+}
+
+// One cell's resting voltage -> charge. Same curve as matlab/scooter_params.m
+float chargeFromVolts(float v) {
+  const float volts[] = {3.00, 3.30, 3.42, 3.52, 3.58, 3.63, 3.69, 3.79, 3.89, 3.99, 4.08, 4.20};
+  const float pct[]   = {0, 5, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100};
+  if (v <= volts[0]) return 0;
+  for (int i = 1; i < 12; i++)
+    if (v <= volts[i]) return pct[i-1] + (pct[i] - pct[i-1]) * (v - volts[i-1]) / (volts[i] - volts[i-1]);
+  return 100;
+}
+
+void startTempSensors() {
+  sensors.begin();
+  sensors.setResolution(12);              // 0.06 C steps
+  sensors.setWaitForConversion(false);    // a reading takes 750 ms: collect it next second instead
+  sensors.requestTemperatures();
+}
+
+bool answering(int k) { return badCount[k] < 3; }
+
+void readTemps() {                        // index 0-2 on the pack, index 3 = air
+  bool any = false;
+  for (int k = 0; k < 4; k++) {
+    float r = sensors.getTempCByIndex(k);
+    bool bad = r == DEVICE_DISCONNECTED_C || r == 85.0 || isnan(r);   // 85 = sensor just restarted
+    if (bad) { if (badCount[k] < 100) badCount[k]++; }
+    else     { temps[k] = tempF[k].add(r); badCount[k] = 0; }
+    any = any || answering(k);
+  }
+  deadSeconds = any ? 0 : deadSeconds + 1;
+  if (deadSeconds >= 5) { deadSeconds = 0; startTempSensors(); }      // all silent: try again
+  else sensors.requestTemperatures();
 }
 
 void calibrateCurrentZero(bool save) {            // do this with NO current flowing
@@ -181,6 +221,10 @@ void printHelp() {
   Serial.println("  c          start a battery check-up");
   Serial.println("  r          end the check-up and turn the load back on");
   Serial.println("  a          automatic check-ups on or off");
+  Serial.println("Set up in this order, once:");
+  Serial.println("  reset      forget all settings");
+  Serial.println("  ref3.28    the voltage you measure on the 3V3 pin");
+  Serial.println("  acs20      the number on the current sensor chip: acs5, acs20 or acs30");
   Serial.println("  z          re-zero the current sensor (no current flowing!)");
   Serial.println("  v15.80     set pack voltage to your multimeter reading");
   Serial.println("  i0.62      set current to your multimeter reading (load running)");
@@ -197,7 +241,34 @@ void handleSerial() {
   if (!Serial.available()) return;
   String s = Serial.readStringUntil('\n');
   s.trim();
+  s.toLowerCase();
   if (s.length() == 0) return;
+
+  if (s.startsWith("ref")) {
+    float v = s.substring(3).toFloat();
+    if (v > 2.5 && v < 3.7) {
+      vref = v;
+      prefs.putFloat("vref", vref);
+      Serial.printf(">> Reference set to %.3f V (saved). Now send z, then v15.80\n", vref);
+    } else Serial.println(">> Measure the 3V3 pin and send it, e.g. ref3.28");
+    return;
+  }
+  if (s == "reset") {
+    prefs.clear();
+    vref = 3.30; acsAmps = 20; vpackCal = currentScale = 1.0;
+    calibrateCurrentZero(true);
+    Serial.println(">> All settings cleared. Now send ref, acs, z and v");
+    return;
+  }
+  if (s.startsWith("acs")) {
+    int n = s.substring(3).toInt();
+    if (n == 5 || n == 20 || n == 30) {
+      acsAmps = n;
+      prefs.putInt("acs", n);
+      Serial.printf(">> Current sensor set to %d A (saved)\n", n);
+    } else Serial.println(">> Send acs5, acs20 or acs30");
+    return;
+  }
   char c = tolower(s[0]);
   float val = s.substring(1).toFloat();
 
@@ -251,8 +322,9 @@ void setup() {
   SPI.begin(PIN_SCK, PIN_MISO, PIN_MOSI, PIN_CS);
   Serial.println("\n=== EV battery monitor with check-up ===");
 
-  sensors.begin();
-  sensors.setResolution(11);                       // 0.125 C steps, about 375 ms per read
+  esp_reset_reason_t why = esp_reset_reason();
+  if (why == ESP_RST_BROWNOUT) Serial.println("!! Restarted by a brownout: the ESP32's power dropped");
+  startTempSensors();
   int found = sensors.getDeviceCount();
   Serial.printf("DS18B20 found: %d (expected 4)\n", found);
   DeviceAddress addr;
@@ -265,6 +337,8 @@ void setup() {
   }
 
   prefs.begin("evmon", false);
+  vref         = prefs.getFloat("vref", 3.30);
+  acsAmps      = prefs.getInt("acs", 20);
   vpackCal     = prefs.getFloat("vcal", 1.0);
   currentScale = prefs.getFloat("ical", 1.0);
   if (prefs.isKey("izero")) {
@@ -274,6 +348,7 @@ void setup() {
     calibrateCurrentZero(true);
   }
   printHelp();
+  lastTick = millis();          // give the temperature sensors a second to take their first reading
 }
 
 // ================= LOOP =================
@@ -285,21 +360,22 @@ void loop() {
   if (millis() - lastTick < 1000) return;          // measure once per second
   lastTick = millis();
 
-  // temperatures: index 0-2 on the pack, index 3 = ambient
-  sensors.requestTemperatures();
-  float t[4];
-  bool sensorsOk = true;
+  readTemps();
+  bool packOk = false, sensorsOk = true;
+  float cellT = -100;                               // the hottest pack sensor that is answering
   for (int k = 0; k < 4; k++) {
-    float r = sensors.getTempCByIndex(k);
-    bool bad = (r == DEVICE_DISCONNECTED_C) || (r == 85.0);
-    if (bad) { r = lastGood[k]; if (badCount[k] < 100) badCount[k]++; }
-    else     { lastGood[k] = r; badCount[k] = 0; }
-    if (badCount[k] >= 3) sensorsOk = false;
-    t[k] = tempF[k].add(r);
+    if (!answering(k)) { sensorsOk = false; continue; }
+    if (k < 3) { packOk = true; cellT = fmaxf(cellT, temps[k]); }
   }
-  float cellT = fmaxf(t[0], fmaxf(t[1], t[2]));
-  float ambT  = t[3];
-  float grad  = updateGradient(cellT);
+  for (int k = 0; k < 3 && !packOk; k++)            // none: keep the last one, and say so below
+    if (!isnan(temps[k])) cellT = fmaxf(cellT, temps[k]);
+  if (cellT < -90) cellT = 25;
+  float ambT = isnan(temps[3]) ? cellT : temps[3];
+  // A sensor dropping out or coming back is not heating: start measuring the rate again.
+  static int lastSet = 0;
+  int set = answering(0) + 2 * answering(1) + 4 * answering(2);
+  if (set != lastSet) { histCount = histIdx = 0; lastSet = set; }
+  float grad = packOk ? updateGradient(cellT) : 0;
 
   float current = currentF.add(readCurrentA());
   float vpack   = vpackF.add(readPackVoltage());
@@ -307,15 +383,16 @@ void loop() {
   float heat    = current * current * R_INTERNAL;
 
   float cellV = (vpack + current * R_INTERNAL) / CELLS;   // add back the sag under load
-  float soc = constrain((cellV - 3.0) / (4.2 - 3.0) * 100.0, 0.0f, 100.0f);
+  float soc = chargeFromVolts(cellV);
   if (vpack < 5.0) soc = 0;
 
   const char* why;
   float risk = computeRisk(cellT, grad, vpack, current, &why);
   alertLevel = levelFromRisk(risk);
+  if (!packOk && alertLevel == 0) { alertLevel = 1; why = "temperature sensors not answering"; }
 
   // The check-up
-  bool hot = cellT >= START_TEMP_C || grad >= START_RATE;
+  bool hot = packOk && (cellT >= START_TEMP_C || grad >= START_RATE);
   if (!checkup.running() && sinceCheck < 9999) sinceCheck++;
   if (autoCheck && hot && checkup.phase == Checkup::IDLE && sinceCheck >= REST_S) startCheckup("battery is hot or heating fast");
   checkup.update(cellT, ambT, current, sensorsOk);
@@ -327,14 +404,18 @@ void loop() {
     Serial.printf("#check,%s,%d,%.4f,%.5f,%s\n", checkup.phaseName(), checkup.secondsLeft(),
                   checkup.heating, checkup.cooling, checkup.verdictName());
 
+  // No temperature means no reading: never let an old number look like a live one.
+  if (!packOk) Serial.println("#fault,all");
+  else for (int k = 0; k < 4; k++) if (!answering(k)) Serial.printf("#fault,%d\n", k + 1);
+
   if (csvMode) {
-    Serial.printf("%lu,%.2f,%.3f,%.2f,%.2f,%.2f,%.4f,%.3f,%.1f,%.2f,%d\n",
+    if (packOk) Serial.printf("%lu,%.2f,%.3f,%.2f,%.2f,%.2f,%.4f,%.3f,%.1f,%.2f,%d\n",
                   millis() / 1000UL, vpack, current, power, cellT, ambT, grad, heat, soc, risk, alertLevel);
     return;
   }
 
   Serial.printf("\n======== %lu s ========\n", millis() / 1000UL);
-  Serial.printf("Pack temps  : T1 %.2f  T2 %.2f  T3 %.2f  | Ambient %.2f C\n", t[0], t[1], t[2], ambT);
+  Serial.printf("Pack temps  : T1 %.2f  T2 %.2f  T3 %.2f  | Ambient %.2f C\n", temps[0], temps[1], temps[2], ambT);
   Serial.printf("Hottest cell: %.2f C   Gradient: %.3f C/s\n", cellT, grad);
   Serial.printf("Voltage     : %.2f V   Current: %.3f A   Power: %.2f W\n", vpack, current, power);
   Serial.printf("Heat (I2R)  : %.3f W   SOC (approx): %.0f %%\n", heat, soc);
@@ -342,6 +423,6 @@ void loop() {
   Serial.printf("Load %s, fan %s\n", checkup.loadOn() ? "on" : "OFF", checkup.fanOn() ? "ON" : "off");
   if (vpack < 5.0) Serial.println("!! No battery voltage: the voltage alarm and the AI are not working");
   for (int k = 0; k < 4; k++)
-    if (badCount[k] >= 3) Serial.printf("!! Sensor %d not responding - check its wiring\n", k + 1);
+    if (!answering(k)) Serial.printf("!! Sensor %d not responding - check its wiring\n", k + 1);
   if (alertLevel == 2) Serial.println("!!!!!!!! CRITICAL - CHECK THE BATTERY NOW !!!!!!!!");
 }
