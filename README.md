@@ -2,6 +2,8 @@
 
 Live monitoring for an electric scooter's battery: a simulation, a hardware link and an app that runs as a website.
 
+New here? [PROJECT.md](PROJECT.md) explains the whole project.
+
 | Folder | What is in it |
 |---|---|
 | `matlab/` | MATLAB and Simulink model of the scooter battery |

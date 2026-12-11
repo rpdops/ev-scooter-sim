@@ -1,0 +1,426 @@
+# The whole project, explained
+
+**AI-Based EV Safety & Range Intelligence System**
+
+Minor project, Group 36, IIIT Naya Raipur. Supervisor: Dr. Bipin Mandi. Due 14 December 2026.
+
+This is for the team. It explains what we built, how we got here, what is left, and how to present it. Everything is as of 10 December 2026. For install commands only, see [README.md](README.md).
+
+| | |
+|---|---|
+| Website (our main demo) | https://ev-scooter-sim.vercel.app |
+| Flutter app, as a website | https://rpdops.github.io/ev-scooter-sim/ |
+| Code | https://github.com/rpdops/ev-scooter-sim |
+
+**Contents**
+
+1. [The project in one minute](#1-the-project-in-one-minute)
+2. [How it came about](#2-how-it-came-about)
+3. [How the parts fit together](#3-how-the-parts-fit-together)
+4. [Each part explained](#4-each-part-explained)
+5. [Results](#5-results)
+6. [What is done and what is left](#6-what-is-done-and-what-is-left)
+7. [Demo day](#7-demo-day)
+8. [Questions sir may ask](#8-questions-sir-may-ask)
+9. [What we must not claim](#9-what-we-must-not-claim)
+10. [Words to know](#10-words-to-know)
+
+---
+
+## 1. The project in one minute
+
+**The problem.** A normal battery alarm waits for a fixed temperature, such as 60 °C. By then a damaged cell may be heating too fast to stop. Riders also don't trust the range number on the dashboard.
+
+**Our idea.** Watch *how fast* the battery heats up, not only how hot it is. A cell that climbs from 32 to 37 °C for no good reason is a warning sign, even though 37 °C is a safe temperature.
+
+**What we built.** Sensors on a small battery pack send readings to a server. An AI there compares them with how a healthy battery behaves, and a website shows the risk live. The website also estimates range and predicts the rider's path from GPS.
+
+**Our main result.** In simulated battery faults, the AI typically warned **192 seconds before 60 °C**, when the cell was only at about 35 °C. A fixed heating-rate alarm typically gave 119 seconds.
+
+---
+
+## 2. How it came about
+
+### The idea
+
+We compared four ideas: this one, predictive cell balancing, shared EV charging and parking, and a Raspberry Pi + FPGA accelerator. We chose this one because it covers two real EV problems with one set of sensors, and because it can be shown live.
+
+### Timeline
+
+| When (2026) | What happened |
+|---|---|
+| By August | Downloaded the Kaggle battery dataset. First Simulink model, for range only. |
+| October | First working version, called "EV Guard": an early server, an app and MATLAB streaming. |
+| Autumn | Circuit design in Proteus and Cirkit Designer, then the real breadboard with the ESP32. |
+| By 3 December | The Flutter app, now called VOLTRA, was on GitHub. |
+| 10 December | Laptop with the MATLAB files had died, so the simulation was rebuilt from scratch as an electric scooter. Same day: new website, AI models connected, new server. |
+
+### The decisions that shaped it
+
+**From a car to a scooter.** The first simulation was a 1,200 kg car driving a tiny 4-cell battery. That gave 16,009 °C, so the power was divided by 100 to make it look right. The new model is a real scooter with a 224-cell pack. Our 4 cells are simply 4 of those 224, so there is no made-up number.
+
+**From real data to simulated data.** The Kaggle dataset labels some rows as faults, but the sensor readings in those rows look normal, so an AI cannot learn faults from them. We also cannot safely set fire to real cells. So we simulate faults in MATLAB instead.
+
+**From Raspberry Pi to a laptop.** The plan was to run the AI on a Raspberry Pi. Ours did not work, so the ESP32 now connects to a laptop by USB.
+
+**From the original AI weights to retrained ones.** The thermal model arrived without its scaler, the numbers that convert raw readings into what the model expects. Without it, normal scooter rides looked critical. We kept the same Bi-LSTM design and retrained it on our scooter rides.
+
+**From one app to two.** The Flutter app came first and still works. The website was added because anyone can open it from a link, with nothing to install.
+
+### What we proposed and what we have
+
+| Proposed | Today |
+|---|---|
+| Temperature and current sensors on an ESP32 | Built. Temperature works. Battery voltage reads 0 V, and current is not confirmed. |
+| AI that warns before a fire | Working, tested on simulated faults only |
+| Second AI for range | **Changed.** Range comes from physics equations, not AI. |
+| Map-based route planner | **Partly done.** The map shows a live route and the next 10 seconds. It does not plan a trip to a destination. |
+| App with a live risk gauge | Done, as a website and a Flutter app |
+| Data from our own hardware | **Not yet.** Only short temperature logs. |
+
+Say this openly if asked. Both changes have a reason: we had no real ride data to train a range AI, and the path tracker was the second model our team built.
+
+---
+
+## 3. How the parts fit together
+
+```
+  REAL BATTERY                             SIMULATION
+  4 cells + sensors                        MATLAB scooter model
+        |                                        |
+      ESP32                                      |
+        | USB cable                              |
+  Laptop: esp32_bridge.py                  replay_csv.m
+        |                                        |
+        +-------------------+--------------------+
+                            | one reading every second
+                            v
+                   SERVER + THERMAL AI
+                  "How risky is this?"
+                            |
+                            v
+                   WEBSITE (VOLTRA)
+            risk, temperature, range, alerts
+
+  PHONE GPS --> PATH TRACKER AI (inside the website) --> map
+```
+
+Both sources send the same kind of reading, so the server and website do not care whether the battery is real or simulated. That is also our backup: if the hardware fails, MATLAB can feed the same website.
+
+The website can also play saved simulated rides with no server at all.
+
+Every reading has the same seven values for the AI: voltage, current, power, cell temperature, air temperature, rate of rise, and heat made. Battery charge (%) is sent too, but only for display.
+
+---
+
+## 4. Each part explained
+
+### 4.1 Simulation (`matlab/`)
+
+Answers "what would a scooter battery do on this ride?", in three steps:
+
+1. **Road.** Speed, hills, air drag and tyres decide how much power the scooter needs.
+2. **Battery.** That power decides the current, voltage and charge.
+3. **Heat.** Current through the cell's resistance makes heat (I²R). Air takes some away. What is left raises the temperature.
+
+| | |
+|---|---|
+| Scooter + rider | 200 kg |
+| Battery | 224 cells (14 in series × 16 in parallel), about 3.98 kWh, laid out like an Ola S1 Pro |
+| Each ride | 10 minutes, one reading per second |
+| City ride energy use | 30.3 Wh/km, or about 131 km on a full battery |
+
+It exists twice, as a MATLAB script and as a Simulink model. Both give the same answers on all 8 rides.
+
+**The 8 rides**
+
+| Ride | Hottest | What it shows |
+|---|---|---|
+| City ride | 27 °C | Normal riding |
+| Full battery, downhill | 30 °C | Braking energy with nowhere to go |
+| Almost empty, climbing | 34 °C | Low voltage |
+| Fast cruise | 37 °C | 70 km/h on a 34 °C day |
+| Worn pack, hard climb | 40 °C | An old battery makes more heat |
+| Long climb in 42 °C heat | 50 °C | Hot, but not a fault |
+| Sun-parked, worn pack | 63 °C | Slow overheating with blocked airflow |
+| **Internal short** | **77 °C** | **The main demo: one cell fails at 4 minutes** |
+
+### 4.2 Hardware (`hardware/`)
+
+| Part | Job |
+|---|---|
+| ESP32 | Reads the sensors and sends values over USB |
+| 4 × DS18B20 | Temperature: three on the cells, one for the air |
+| ACS712 | Current |
+| MCP3008 | Turns the current and voltage signals into numbers |
+| Voltage divider | Cuts the 16.8 V pack to a safe voltage for the MCP3008 |
+| 4 cells + BMS | The battery and its protection board |
+| LED | Lights on a warning, blinks on critical |
+
+`esp32_bridge.py` runs on the laptop, passes each reading to the server, and saves a copy in `data/hardware/`.
+
+**The open problem: voltage reads 0 V.** The most likely cause is a missing ground wire between the BMS **P−** pad and the ESP32 **GND** pin. The BMS may also have shut its output off.
+
+> **Safety: keep the battery disconnected until sir has checked it.** Some wiring steps in our old notes list the BMS wires in reverse order, which is dangerous. The temperature sensors are safe to run without it.
+
+### 4.3 Thermal AI (`model/` trains it, `server/` runs it)
+
+**How it thinks.** Imagine someone who has watched a hundred healthy rides and nothing else. Show them 30 seconds of readings and ask them to redraw it from memory. A normal ride they redraw well. A failing battery they redraw badly, because they have never seen one. **The size of their mistake is our warning signal.**
+
+This is called an *autoencoder*. Its main advantage is that it never needs to see a real fire to learn.
+
+- **Design:** Bi-LSTM with attention. "Bi" means it reads the 30 seconds forwards and backwards. "Attention" means it decides which seconds matter most.
+- **Trained on:** healthy simulated rides, with sensor noise added to match the real hardware.
+- **Needs:** 30 seconds of readings before its first answer, and 5 seconds of odd readings before it warns.
+
+**The risk score, 0 to 100%**
+
+| Score | Level | When |
+|---|---|---|
+| Below 40% | Normal | Looks healthy |
+| 40% and up | Warning | The AI sees odd behaviour, **or** 45 °C, **or** heating at 0.10 °C per second |
+| 70% and up | Critical | 60 °C, **or** very odd behaviour above 50 °C |
+
+The AI alone cannot set off the critical alarm. It also needs real heat, so one strange reading cannot cause panic. The fixed limits still work if the AI misses something.
+
+**It needs battery voltage.** Below 5 V it assumes no battery is connected and uses only the fixed limits. So until the 0 V problem is fixed, the hardware demo shows fixed limits, not the AI.
+
+### 4.4 Path tracker AI (inside the website)
+
+Phone GPS jumps around by a few metres. This model takes the last 20 positions, works out where you really are, and predicts the next 10 seconds. It is a GRU, a simpler relative of the LSTM.
+
+It was accurate only below about 25 km/h. We fixed that by shrinking faster movement before the model sees it and enlarging the answer afterwards.
+
+It runs on the phone itself, so the GPS position is never sent to our server.
+
+### 4.5 Server (`server/`)
+
+A small FastAPI program. It receives each reading, runs the AI, and gives the result to the website. A secret key (`INGEST_KEY`) stops strangers from sending fake readings.
+
+It replaces the October server, which had no trained model with it. If a newer team server turns up, we can compare them after the demo.
+
+### 4.6 Website (`web/`)
+
+| Tab | What it does |
+|---|---|
+| Home | Charge, fire risk, temperature, rate of rise, time to 60 °C, live charts |
+| Trip | "Can I make it?" range calculator, and the live route map |
+| History | Past alerts, and all 8 simulated rides to replay |
+| Settings | Live or simulated, server address, sound, units |
+
+The badge at the top always says where the data comes from: **Live**, **Simulated** or **Offline**.
+
+### 4.7 Flutter app (`app/`)
+
+Built by Vineet Agrawal, with the same purpose. It is published through GitHub and opens in demo mode. It has not been tested with the new server yet.
+
+---
+
+## 5. Results
+
+### The AI against simpler alarms
+
+Tested on 120 simulated rides it had never seen: 60 healthy and 60 with a fault.
+
+| | **Our AI** | Alarm at 0.10 °C/s | Alarm at 0.05 °C/s |
+|---|---|---|---|
+| Faults caught | 60 of 60 | 60 of 60 | 60 of 60 |
+| False alarms | 0 of 60 | 0 of 60 | 0 of 60 |
+| Typical warning before 60 °C | **192 s** | 119 s | 166 s |
+| Shortest warning | **120 s** | 4 s | 112 s |
+
+- **All three catch every fault.** The AI's advantage is time, not accuracy.
+- **The fair comparison is the last column.** A well-tuned simple alarm is only 26 seconds behind. Against our own 0.10 limit, the gap is 73 seconds.
+- In one fault ride, the AI alarmed before the fault had started.
+- Warning times use the 53 fault rides that actually reached 60 °C.
+
+### The internal short, second by second
+
+| Time | Temperature | What happens |
+|---|---|---|
+| 240 s | 32 °C | The fault begins |
+| **272 s** | **33 °C** | **The AI warns** |
+| 330 s | 37 °C | The 0.10 °C/s alarm fires |
+| 392 s | 45 °C | The 45 °C warning fires |
+| 486 s | 60 °C | A normal fixed alarm would only fire now |
+
+The AI warns **214 seconds before 60 °C**. Our fixed 0.10 °C/s alarm gives 156 seconds.
+
+### Path tracker
+
+In simulated tests at 50 km/h, the 10-second prediction was about 6 m off on straight roads. In turns it was 30 m off, against 57 m for assuming the rider keeps going straight.
+
+### The full chain
+
+A fake ESP32 (a program that behaves like the real one) sent the internal-short ride through the bridge, server and website. The website showed "Live", and the AI warned at 33 °C. **The real ESP32 has not been tested with it yet.**
+
+---
+
+## 6. What is done and what is left
+
+### Done
+
+- [x] Scooter simulation in MATLAB and Simulink, with all 8 rides
+- [x] Breadboard circuit, with working temperature sensors
+- [x] Thermal AI retrained and tested
+- [x] Path tracker in the website
+- [x] New server, tested on a laptop
+- [x] USB bridge, tested with a fake ESP32
+- [x] Website online on Vercel
+- [x] Flutter app online on GitHub Pages
+
+### Left: must do before the 14th
+
+| # | Task | Who | Time |
+|---|---|---|---|
+| 1 | Put the server on Render | Rudra | 15 min |
+| 2 | Connect the website to it (`VITE_SERVER_URL` on Vercel) | Rudra | 5 min |
+| 3 | Run the bridge with the real ESP32 | Whoever has the ESP32, with Rudra | 30 min |
+| 4 | Fix the 0 V reading, with sir checking the BMS | Hardware team + sir | 1–2 h |
+| 5 | Try the live route outdoors on a real phone | Anyone | 10 min |
+| 6 | Update the slides (see below) | Everyone | 2 h |
+| 7 | Record a backup video of the full demo | Rudra | 20 min |
+| 8 | Rehearse twice | Everyone | 1 h |
+
+Steps for 1 to 3 are in [README.md](README.md). Task 4 can fail and we still have a demo. **Freeze the code on the 13th.**
+
+**Old slides to replace**
+
+| Old slide says | Now |
+|---|---|
+| 1,200 kg vehicle, 2 kWh, range 24.45 km | 200 kg scooter, 3.98 kWh, about 131 km |
+| Power divided by 100 | 4 of the scooter's 224 cells |
+| Simulink matches within 0.7% | Simulink and MATLAB give the same results |
+| AI outputs risk and time-to-critical (BCE + MSE loss) | AI rebuilds the last 30 seconds; its error becomes the risk. Time to 60 °C comes from the rate of rise. |
+| Accuracy "pending" | The table in section 5 |
+
+### Left: good to have
+
+- [ ] Calibrate voltage and current against a multimeter (ESP32 commands `v15.80`, `i0.62`, `z`)
+- [ ] Record healthy data from the real battery, and test the AI on it
+- [ ] Connect the Flutter app to the new server
+- [ ] Ask what speeds the path tracker was trained on
+
+### Left: future work
+
+- Range AI trained on real rides
+- Trip planning to a destination, with hills from a map
+- AI on the ESP32 or a Raspberry Pi, so it works without internet
+
+---
+
+## 7. Demo day
+
+### The evening before
+
+1. Open the website on the demo laptop, in Chrome.
+2. Save the backup video on that laptop.
+3. If using hardware, run it once from start to finish.
+
+### Ten minutes before
+
+1. Open the Render server address. The free server sleeps when unused and can take about a minute to wake.
+2. Plug in the ESP32. **Close the Arduino Serial Monitor**, because only one program can use the USB port.
+3. Start the bridge.
+
+### What to show (about 4 minutes)
+
+| Step | Do this | Say this |
+|---|---|---|
+| 1 | Open Home on the normal city ride | "This is a healthy scooter battery." |
+| 2 | Click **Simulate a battery fault** | "One cell now develops an internal short." |
+| 3 | About 10 seconds later, the AI warns | "The battery is at only 33 °C. A normal alarm would say nothing for another three and a half minutes." |
+| 4 | About 40 seconds in, the red alert | "Now it is hot as well, so the rider must stop." |
+| 5 | Switch to live, and hold a sensor in your hand | "The same system, on our real hardware." |
+| 6 | Trip > Live route > simulated ride | "Our second AI cleans GPS and predicts the next 10 seconds." |
+
+The fault demo plays at 5× speed, so say that too.
+
+For step 5, set **Settings** to live first. Body heat should move the temperature but may not trigger an alert. If a probe is the waterproof type, warm water should.
+
+### If something breaks
+
+| Problem | Do this |
+|---|---|
+| Hardware won't connect | Stay on the simulated rides. The story is the same. |
+| Render is slow or down | Run the server on the laptop, and set the site's server to `http://localhost:8000` |
+| No internet | Play the backup video |
+
+---
+
+## 8. Questions sir may ask
+
+**Why simulated data?**
+We cannot safely make real cells catch fire, and the public dataset's fault labels do not match its sensor readings. A simulation lets us create faults where we know the exact second they begin.
+
+**Then how do you know it works on a real battery?**
+We don't yet. We have shown that the method works in simulation and built the hardware to test it. Collecting real data is the next step.
+
+**A simple 0.05 °C/s alarm does nearly as well. Why use AI?**
+Yes, it is 26 seconds behind. But someone has to choose that 0.05 by hand, and it looks at one number. The AI learned normal behaviour by itself and looks at seven readings together. On a real battery, the best limit is not known in advance.
+
+**Why keep the 60 °C limit?**
+Slow overheating can pass 60 °C without ever heating quickly. Our sun-parked ride does exactly that. The two alarms cover different dangers.
+
+**Why a Bi-LSTM?**
+Heating is a pattern over time, and an LSTM remembers sequences. Reading both ways works because we always have the full last 30 seconds. We have not compared it with other AI models.
+
+**Where do the simulation's numbers come from?**
+The pack layout is from a published Ola S1 Pro teardown. Weight, drag, cell resistance and cooling are our estimates, marked "assumed" in `matlab/scooter_params.m`.
+
+**How did you model the fault?**
+As extra heat in one cell that ramps up, with different strengths and start times. It is a simplified short circuit. It does not model the chemistry of a fire.
+
+**Is the range prediction AI?**
+No. It uses physics: rolling, air drag, hills, stop-and-go, and lights. Training an AI needs real ride data, which we don't have yet.
+
+**Why does the hardware show 0 V?**
+A wiring fault, most likely a missing common ground. We left the battery disconnected for safety. *(Update this if it gets fixed.)*
+
+**Can this go on a real scooter?**
+Not yet. It is a proof of concept. A real one needs more sensors, proper insulation, a board that runs without a laptop, and safety testing.
+
+---
+
+## 9. What we must not claim
+
+- **"It prevents fires."** It gives an earlier warning in simulation.
+- **"100% accurate."** It caught 60 of 60 *simulated* faults.
+- **"Tested on our battery."** Only the temperature sensors have been tested.
+- **"AI range prediction."** Range is physics.
+- **"No false alarms ever."** None in our 60 healthy test rides. It also warns early on the very worn pack, which has no short circuit. That pack is unhealthy, but someone could call it a false alarm.
+
+---
+
+## 10. Words to know
+
+| Word | Meaning |
+|---|---|
+| **dT/dt** | How fast temperature rises, in °C per second |
+| **Thermal runaway** | A cell heats itself faster than it can cool, and may catch fire |
+| **Internal short** | Damage inside a cell that lets current leak and make heat |
+| **BMS** | Battery Management System: the board that protects the cells |
+| **SOC** | State of charge: battery percentage |
+| **4S, 14S16P** | S is cells in series (more voltage). P is cells in parallel (more capacity). |
+| **I²R** | Heat made when current flows through resistance |
+| **ESP32** | The small computer that reads our sensors |
+| **LSTM / GRU** | AI models made for data that comes in sequence |
+| **Autoencoder** | An AI that learns to copy normal data, so it copies abnormal data badly |
+| **Scaler** | Numbers that convert raw readings into the range an AI expects |
+| **API** | How programs talk to each other, here the website and the server |
+| **Simulink** | MATLAB's tool for building models out of blocks |
+
+---
+
+## Where everything is
+
+| Folder | What is in it |
+|---|---|
+| `matlab/` | The simulation |
+| `data/` | The 8 rides, as CSV files |
+| `figures/` | Charts for the slides |
+| `model/` | AI training and test results |
+| `server/` | The server and the trained AI |
+| `hardware/` | The ESP32 to server script |
+| `web/` | The website |
+| `app/` | The Flutter app |
