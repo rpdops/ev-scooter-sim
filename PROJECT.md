@@ -9,6 +9,7 @@ This is for the team. It explains what we built, how we got here, what is left, 
 | | |
 |---|---|
 | Website (our main demo) | https://ev-scooter-sim.vercel.app |
+| Server | https://voltra-server.onrender.com/health |
 | Flutter app, as a website | https://rpdops.github.io/ev-scooter-sim/ |
 | Code | https://github.com/rpdops/ev-scooter-sim |
 
@@ -57,7 +58,7 @@ We compared four ideas: this one, predictive cell balancing, shared EV charging 
 | Autumn | Circuit design in Proteus and Cirkit Designer, then the real breadboard with the ESP32. |
 | By 3 December | The Flutter app, now called VOLTRA, was on GitHub. |
 | 10 December | Laptop with the MATLAB files had died, so the simulation was rebuilt from scratch as an electric scooter. Same day: new website, AI models connected, new server. |
-| 11 December | Server online. The battery check-up designed, simulated and coded. |
+| 11 December | Server and website online and connected. The battery check-up designed, simulated and coded. |
 
 ### The decisions that shaped it
 
@@ -68,6 +69,8 @@ We compared four ideas: this one, predictive cell balancing, shared EV charging 
 **From Raspberry Pi to a laptop.** The plan was to run the AI on a Raspberry Pi. Ours did not work, so the ESP32 now connects to a laptop by USB.
 
 **From the original AI weights to retrained ones.** The thermal model arrived without its scaler, the numbers that convert raw readings into what the model expects. Without it, normal scooter rides looked critical. We kept the same Bi-LSTM design and retrained it on our scooter rides.
+
+**From watching to testing.** The AI alone gave false warnings on hard rides. So we added the check-up, which tests the battery before calling it damaged.
 
 **From one app to two.** The Flutter app came first and still works. The website was added because anyone can open it from a link, with nothing to install.
 
@@ -81,6 +84,7 @@ We compared four ideas: this one, predictive cell balancing, shared EV charging 
 | Map-based route planner | **Partly done.** The map shows a live route and the next 10 seconds. It does not plan a trip to a destination. |
 | App with a live risk gauge | Done, as a website and a Flutter app |
 | Data from our own hardware | **Not yet.** Only short temperature logs. |
+| *(not proposed)* | **Added:** the battery check-up. Works in simulation. The rig is not built yet. |
 
 Say this openly if asked. Both changes have a reason: we had no real ride data to train a range AI, and the path tracker was the second model our team built.
 
@@ -107,6 +111,14 @@ Say this openly if asked. Both changes have a reason: we had no real ride data t
             risk, temperature, range, alerts
 
   PHONE GPS --> PATH TRACKER AI (inside the website) --> map
+
+
+  THE CHECK-UP (runs on the ESP32)
+
+  AI worried, or button pressed
+        |
+        v
+  load off 60 s  -->  fan on 60 s  -->  result sent to the server
 ```
 
 Both sources send the same kind of reading, so the server and website do not care whether the battery is real or simulated. That is also our backup: if the hardware fails, MATLAB can feed the same website.
@@ -161,6 +173,14 @@ It exists twice, as a MATLAB script and as a Simulink model. Both give the same 
 | 4 cells + BMS | The battery and its protection board |
 | LED | Lights on a warning, blinks on critical |
 
+Still to add, for the check-up:
+
+| Part | Job |
+|---|---|
+| 2-channel relay | Switches the load and the fan |
+| Small fan | Cools the pack in step 2 |
+| Button, buzzer | Start the check-up by hand, sound the alarm. Both optional. |
+
 `esp32_bridge.py` runs on the laptop, passes each reading to the server, and saves a copy in `data/hardware/`.
 
 **The open problem: voltage reads 0 V.** The most likely cause is a missing ground wire between the BMS **P−** pad and the ESP32 **GND** pin. The BMS may also have shut its output off.
@@ -183,9 +203,9 @@ This is called an *autoencoder*. Its main advantage is that it never needs to se
 |---|---|---|
 | Below 40% | Normal | Looks healthy |
 | 40% and up | Warning | The AI sees odd behaviour, **or** 45 °C, **or** heating at 0.10 °C per second |
-| 70% and up | Critical | 60 °C, **or** very odd behaviour above 50 °C |
+| 70% and up | Critical | 60 °C, **or** very odd behaviour above 50 °C, **or** the check-up found a damaged cell |
 
-The AI alone cannot set off the critical alarm. It also needs real heat, so one strange reading cannot cause panic. The fixed limits still work if the AI misses something.
+The AI alone cannot set off the critical alarm. It also needs real heat or a failed check-up, so one strange reading cannot cause panic. The fixed limits still work if the AI misses something.
 
 **It needs battery voltage.** Below 5 V it assumes no battery is connected and uses only the fixed limits. So until the 0 V problem is fixed, the hardware demo shows fixed limits, not the AI.
 
@@ -202,7 +222,9 @@ If it stops heating and cools down, it was only **hard riding**.
 
 - The rider is warned straight away. The test never delays the alarm.
 - The result overrules the AI, but never the fixed limits. At 60 °C the alarm is always critical.
+- If a sensor fails or the load doesn't switch off, it says "unsure" instead of guessing.
 - The test runs on the ESP32 itself, so it works without internet.
+- **On our test rig, start it with the button or by typing `c`.** It starts by itself only when the AI warns, and the AI needs battery voltage, which the rig doesn't have.
 - Build plan and wiring: [hardware/CHECKUP.md](hardware/CHECKUP.md).
 
 ### 4.5 Path tracker AI (inside the website)
@@ -290,7 +312,9 @@ In simulated tests at 50 km/h, the 10-second prediction was about 6 m off on str
 
 ### The full chain
 
-A fake ESP32 (a program that behaves like the real one) sent the internal-short ride through the bridge, server and website. The website showed "Live", and the AI warned at 33 °C. **The real ESP32 has not been tested with it yet.**
+A fake ESP32 (a program that behaves like the real one) sent the internal-short ride through the bridge, server and website. The website showed "Live", and the AI warned at 33 °C. The check-up then started by itself, found the damaged cell, and the alarm went critical at 37 °C instead of 60 °C.
+
+**The real ESP32 has not been tested with it yet.**
 
 ---
 
@@ -305,14 +329,14 @@ A fake ESP32 (a program that behaves like the real one) sent the internal-short 
 - [x] New server, online at https://voltra-server.onrender.com
 - [x] Battery check-up: simulated, coded, and shown on the website
 - [x] USB bridge, tested with a fake ESP32
-- [x] Website online on Vercel, connected to the server on Render
+- [x] Website online on Vercel, connected to the server on Render. Both have the latest code.
 - [x] Flutter app online on GitHub Pages
 
 ### Left: must do before the 14th
 
 | # | Task | Who | Time |
 |---|---|---|---|
-| 1 | Upload the new ESP32 code and do the finger test | Hardware team | 30 min |
+| 1 | Upload the new ESP32 code and do the finger test. **It has never been compiled for a real ESP32, so do this first.** | Hardware team | 30 min |
 | 2 | Run the bridge, so the website goes live | Hardware team, with Rudra | 30 min |
 | 3 | Build the check-up rig and do the 15 runs | Hardware team | 4 h |
 | 4 | Fix the 0 V reading, with sir checking the BMS | Hardware team + sir | 1–2 h |
@@ -332,6 +356,7 @@ Steps for 1 and 3 are in [hardware/CHECKUP.md](hardware/CHECKUP.md), and for 2 i
 | Simulink matches within 0.7% | Simulink and MATLAB give the same results |
 | AI outputs risk and time-to-critical (BCE + MSE loss) | AI rebuilds the last 30 seconds; its error becomes the risk. Time to 60 °C comes from the rate of rise. |
 | Accuracy "pending" | The table in section 5 |
+| *(new slide)* | The check-up: the sentence in section 11 and `figures/4_checkup.png` |
 
 ### Left: good to have
 
@@ -352,7 +377,7 @@ Steps for 1 and 3 are in [hardware/CHECKUP.md](hardware/CHECKUP.md), and for 2 i
 
 ### The evening before
 
-1. Open the website on the demo laptop, in Chrome.
+1. Open the website on the demo laptop, in Chrome, **on the college Wi-Fi**. On 11 December it would not open on one of our networks (see "If something breaks").
 2. Save the backup video on that laptop.
 3. If using hardware, run it once from start to finish.
 
@@ -383,6 +408,8 @@ For step 5, set **Settings** to live first.
 |---|---|
 | Hardware won't connect | Stay on the simulated rides. The story is the same. |
 | Render is slow or down | Run the server on the laptop, and set the site's server to `http://localhost:8000` |
+| Website won't open, but other sites do | The network is probably blocking `vercel.app`. Use a phone hotspot. |
+| Hotspot doesn't help either | Run the site on the laptop: `cd web`, then `npm install` and `npm run dev`. Open `http://localhost:5173/?server=https://voltra-server.onrender.com` |
 | No internet | Play the backup video |
 
 ---
@@ -393,13 +420,19 @@ For step 5, set **Settings** to live first.
 We cannot safely make real cells catch fire, and the public dataset's fault labels do not match its sensor readings. A simulation lets us create faults where we know the exact second they begin.
 
 **Then how do you know it works on a real battery?**
-We don't yet. We have shown that the method works in simulation and built the hardware to test it. Collecting real data is the next step.
+We don't yet. We have shown that the method works in simulation, and started building the hardware to test it. Collecting real data is the next step. *(Update this after the 15 check-up runs.)*
 
 **A simple 0.05 °C/s alarm does nearly as well. Why use AI?**
 Yes, it is 26 seconds behind. But someone has to choose that 0.05 by hand, and it looks at one number. The AI learned normal behaviour by itself and looks at seven readings together. On a real battery, the best limit is not known in advance.
 
 **What is new here?**
 The check-up. Other systems watch and raise an alarm. Ours runs a test to find the cause. We searched papers and patents and did not find another that does this. See section 11.
+
+**Does your AI give false alarms?**
+Yes, on hard rides: 52 of 200 with no fault. That is why we added the check-up. In simulation it cleared all 52.
+
+**Does it catch every fault?**
+No. It missed 41 of 100 small, steady faults. The fixed 45 °C and 60 °C limits are the backup for those.
 
 **You can't cut the power on a moving scooter.**
 Correct, and we don't. The rider is warned first, and the test is meant for when the scooter has stopped. Our bench rig has no rider.
@@ -451,6 +484,9 @@ Not yet. It is a proof of concept. A real one needs more sensors, proper insulat
 | **dT/dt** | How fast temperature rises, in °C per second |
 | **Thermal runaway** | A cell heats itself faster than it can cool, and may catch fire |
 | **Internal short** | Damage inside a cell that lets current leak and make heat |
+| **Check-up** | Our test: load off, then fan on, to find out why the battery is hot |
+| **Load** | Whatever uses the battery's power: a motor, or on our rig, a heater |
+| **Relay** | A switch the ESP32 can turn on and off |
 | **BMS** | Battery Management System: the board that protects the cells |
 | **SOC** | State of charge: battery percentage |
 | **4S, 14S16P** | S is cells in series (more voltage). P is cells in parallel (more capacity). |
