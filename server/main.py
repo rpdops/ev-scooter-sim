@@ -23,7 +23,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, WebSocket, WebSocke
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
-from thermal_ai import ThermalAI, after_checkup, seconds_to_critical
+from thermal_ai import RISK_MODEL, ThermalAI, after_checkup, seconds_to_critical
 
 INGEST_KEY = os.getenv("INGEST_KEY", "")
 GAP_S = 5              # after a break this long, the AI starts a fresh window
@@ -139,7 +139,10 @@ async def take(r: Reading):
     ch = channels[r.source]
     now = time.monotonic()
     restarted = r.t is not None and ch.last_t is not None and r.t < ch.last_t
-    if now - ch.last_reading > GAP_S or restarted:
+    # A slow network can delay readings by more than GAP_S. If the ride's own clock
+    # carries straight on (MATLAB sends t), it is the same ride: keep the AI's memory.
+    same_ride = r.t is not None and ch.last_t is not None and 0 < r.t - ch.last_t <= GAP_S
+    if (now - ch.last_reading > GAP_S and not same_ride) or restarted:
         ch.ai.reset()
         ch.charging_since = None
     ch.last_reading, ch.last_t, ch.problem_at = now, r.t, -1e9
@@ -217,7 +220,8 @@ async def report_problem(p: Problem):
 @app.get("/")
 @app.get("/health")
 async def health():
-    return {"ok": True, "has_readings": any(c.latest for c in channels.values())}
+    return {"ok": True, "has_readings": any(c.latest for c in channels.values()),
+            "model": "fire-risk (retrained 12 Dec)" if RISK_MODEL else "healthy-ride (old)"}
 
 
 @app.get("/api/latest")

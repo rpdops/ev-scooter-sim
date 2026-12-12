@@ -9,5 +9,8 @@ if startsWith(server, 'https') && isempty(getenv('EV_KEY'))
     if usejava('desktop'), clc; end       % do not leave the key on screen
 end
 fprintf('Waking the server (up to a minute) ...\n');
-webread([server '/health'], weboptions('Timeout', 90));
+h = webread([server '/health'], weboptions('Timeout', 90));
+if isfield(h, 'model'), fprintf('Server AI: %s\n', h.model);
+else, fprintf(2, 'Server AI: the old one. Redeploy the server on Render.\n');
+end
 end
