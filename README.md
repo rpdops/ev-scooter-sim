@@ -115,7 +115,7 @@ The CSVs show 4 of the 224 cells, to match the 4S1P bench pack. `current_A` is f
 
 In one fault ride the AI alarmed before the fault began. To retrain: run `make_training_data` in MATLAB, then `python model/train.py 60`.
 
-**Path tracker (GRU).** It takes 20 GPS positions, cleans up the last one and predicts the next 10 seconds. It runs in the browser, under Trip > Live route. GPS positions are not sent to the server.
+**Path tracker (GRU).** It takes 20 GPS positions, cleans up the last one and predicts the next 10 seconds. It runs in the browser, under Trip > Track my ride. GPS positions are not sent to the server.
 
 ## Limits
 

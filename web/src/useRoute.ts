@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import road from './demoRoute.json'
 import { SEQ, predictPath, readModel, type PathModel, type XY } from './pathTracker'
 
@@ -18,9 +18,13 @@ const loadModel = () => (loading ??= fetch('/path_tracker.bin').then((r) => {
   return r.arrayBuffer()
 }).then(readModel).catch((e) => { loading = null; throw e }))
 
-/** Follows the phone's GPS, or a made-up ride on a real road. */
-export function useRoute(source: 'phone' | 'demo' | null) {
+export type Follow = { path: LatLng[]; kmh: number }
+
+/** Follows the phone's GPS, or a made-up ride on a real road: the planned route if there is one. */
+export function useRoute(source: 'phone' | 'demo' | null, follow: Follow | null = null) {
   const [route, setRoute] = useState<Route>(EMPTY)
+  const plan = useRef(follow)
+  plan.current = follow
 
   useEffect(() => {
     setRoute({ ...EMPTY, status: source === 'phone' ? 'Waiting for GPS' : 'Loading' })
@@ -60,7 +64,8 @@ export function useRoute(source: 'phone' | 'demo' | null) {
     loadModel().then((model) => {
       if (stopped) return
       if (source === 'demo') {
-        const next = demoRide()
+        const f = plan.current
+        const next = f && f.path.length > 1 ? demoRide(f.path, f.kmh / 3.6, false) : demoRide(road as LatLng[], 9.5, true)
         for (let i = 0; i < SEQ; i++) step(model, next(), false)
         timer = window.setInterval(() => step(model, next()), 1000)
         return
@@ -88,15 +93,14 @@ export function useRoute(source: 'phone' | 'demo' | null) {
 }
 
 /** A scooter on a real road, with realistic GPS wobble. */
-function demoRide() {
-  const points = road as LatLng[]
+function demoRide(points: LatLng[], step: number, loop: boolean) {
   const scale = Math.cos((points[0][0] * Math.PI) / 180)
   const steps = points.slice(1).map((p, i) => Math.hypot((p[0] - points[i][0]) * 110_540, (p[1] - points[i][1]) * 111_320 * scale))
   const total = steps.reduce((a, b) => a + b, 0)
   let gone = 0, wx = 0, wy = 0
   const wobble = (w: number) => 0.8 * w + (Math.random() + Math.random() + Math.random() - 1.5) * 2
   return (): LatLng => {
-    gone = (gone + 9.5) % total
+    gone = loop ? (gone + step) % total : Math.min(total, gone + step)
     let left = gone, i = 0
     while (i < steps.length - 1 && left > steps[i]) left -= steps[i++]
     const k = steps[i] ? left / steps[i] : 0, [a, b] = [points[i], points[i + 1]]

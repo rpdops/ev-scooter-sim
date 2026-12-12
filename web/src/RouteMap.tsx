@@ -1,31 +1,55 @@
 import { useEffect, useRef } from 'react'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
-import type { Route } from './useRoute'
+import type { LatLng, Route } from './useRoute'
 
-export default function RouteMap({ route }: { route: Route }) {
+type Props = { route: Route | null; plan: LatLng[] | null; from: LatLng | null; to: LatLng | null }
+type Layers = { m: L.Map; plan: L.Polyline; from: L.CircleMarker; to: L.CircleMarker; raw: L.LayerGroup; clean: L.Polyline; ahead: L.Polyline; me: L.CircleMarker; end: L.CircleMarker; placed: boolean }
+
+/** The planned road (grey), and while tracking: GPS dots, cleaned path, next 10 seconds. */
+export default function RouteMap({ route, plan, from, to }: Props) {
   const box = useRef<HTMLDivElement>(null)
-  const map = useRef<{ m: L.Map; raw: L.LayerGroup; clean: L.Polyline; ahead: L.Polyline; me: L.CircleMarker; end: L.CircleMarker; placed: boolean } | null>(null)
+  const map = useRef<Layers | null>(null)
 
   useEffect(() => {
-    const m = L.map(box.current!, { zoomControl: false, scrollWheelZoom: false }).setView([22, 79], 5)
+    const m = L.map(box.current!, { zoomControl: false, scrollWheelZoom: false }).setView([21.16, 81.79], 11)
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(m)
+    L.control.zoom({ position: 'bottomright' }).addTo(m)
     m.attributionControl.setPrefix(false)
+    const plan = L.polyline([], { color: '#93a1ac', weight: 6, opacity: 0.8, lineCap: 'round', lineJoin: 'round' }).addTo(m)
     const raw = L.layerGroup().addTo(m)
     const clean = L.polyline([], { color: '#51ef89', weight: 5, lineCap: 'round' }).addTo(m)
     const ahead = L.polyline([], { color: '#69a7ff', weight: 5, dashArray: '2 10', lineCap: 'round' }).addTo(m)
+    const dot = (fill: string) => L.circleMarker([0, 0], { radius: 8, color: '#090d11', weight: 3, fillColor: fill, fillOpacity: 1 })
     const end = L.circleMarker([0, 0], { radius: 7, color: '#69a7ff', weight: 3, fillColor: '#090d11', fillOpacity: 1 })
     const me = L.circleMarker([0, 0], { radius: 9, color: '#fff', weight: 3, fillColor: '#51ef89', fillOpacity: 1 })
-    map.current = { m, raw, clean, ahead, me, end, placed: false }
-    return () => { m.remove(); map.current = null }
+    map.current = { m, plan, from: dot('#f4f7f5'), to: dot('#ffb547'), raw, clean, ahead, me, end, placed: false }
+    const fit = new ResizeObserver(() => m.invalidateSize())
+    fit.observe(box.current!)
+    return () => { fit.disconnect(); m.remove(); map.current = null }
   }, [])
+
+  // The plan: show the whole road, or the one place chosen so far.
+  useEffect(() => {
+    const s = map.current
+    if (!s) return
+    s.plan.setLatLngs(plan ?? [])
+    for (const [mark, at] of [[s.from, from], [s.to, to]] as const) if (at) mark.setLatLng(at).addTo(s.m); else mark.remove()
+    if (route) return                                       // while tracking, the rider decides the view
+    if (plan && plan.length > 1) s.m.fitBounds(L.latLngBounds(plan), { padding: [40, 40], maxZoom: 16 })
+    else if (from ?? to) s.m.setView((from ?? to)!, 14)
+  }, [plan, from, to, route === null])   // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const s = map.current
     if (!s) return
+    if (!route) {
+      s.raw.clearLayers(); s.clean.setLatLngs([]); s.ahead.setLatLngs([]); s.me.remove(); s.end.remove(); s.placed = false
+      return
+    }
     const here = route.clean.at(-1) ?? route.raw.at(-1)
     s.raw.clearLayers()
-    for (const p of route.raw) L.circleMarker(p, { radius: 2.5, stroke: false, fillColor: '#c2ccd2', fillOpacity: 0.7 }).addTo(s.raw).bringToBack()
+    for (const p of route.raw) L.circleMarker(p, { radius: 2.5, stroke: false, fillColor: '#c2ccd2', fillOpacity: 0.7 }).addTo(s.raw)
     s.clean.setLatLngs(route.clean)
     s.ahead.setLatLngs(route.ahead)
     if (route.ahead.length) s.end.setLatLng(route.ahead.at(-1)!).addTo(s.m); else s.end.remove()
@@ -35,5 +59,5 @@ export default function RouteMap({ route }: { route: Route }) {
     else { s.m.setView(here, 17); s.placed = true }
   }, [route])
 
-  return <div className="map" ref={box} role="img" aria-label="Map of your ride" />
+  return <div className="map" ref={box} role="img" aria-label="Map of the trip" />
 }

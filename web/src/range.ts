@@ -15,8 +15,24 @@ export function whPerKm({ km, speed, passenger, climb, city }: Trip) {
   return Math.max(5, (road + stops + lights) / 3600)
 }
 
-export function planTrip(trip: Trip, soc: number) {
-  const wh = whPerKm(trip)
-  const available = (P.packWh * soc) / 100
-  return { wh, range: available / wh, arriveSoc: soc - ((wh * trip.km) / P.packWh) * 100 }
+
+export const RESERVE = 10   // % we want left on arrival
+
+export type RoadTrip = { km: number; speed: number; passenger: boolean; city: boolean; ascent: number; descent: number }
+
+/** A real route: riding energy on the flat, plus the hills (some energy comes back going down). */
+export function planRoad(t: RoadTrip, soc: number) {
+  const m = P.mass + (t.passenger ? 70 : 0)
+  const flat = whPerKm({ ...t, climb: 0 }) * t.km
+  const hills = (m * P.g * (t.ascent / P.drive - t.descent * P.regen)) / 3600
+  const total = Math.max(0, flat + hills)
+  const used = (total / P.packWh) * 100
+  const whKm = total / Math.max(0.1, t.km)
+  return { total, whKm, used, arriveSoc: soc - used, range: ((P.packWh * soc) / 100) / Math.max(5, whKm), needed: used + RESERVE }
+}
+
+/** The fastest speed, in steps of 5 km/h, that still arrives with the reserve. null = not even at 20. */
+export function fastestSpeed(t: RoadTrip, soc: number) {
+  for (let s = 80; s >= 20; s -= 5) if (planRoad({ ...t, speed: s }, soc).arriveSoc >= RESERVE) return s
+  return null
 }

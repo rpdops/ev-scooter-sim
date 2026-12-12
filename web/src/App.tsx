@@ -43,7 +43,7 @@ export default function App() {
             options={[['live', 'Hardware', senders.hardware], ['matlab', 'MATLAB', senders.matlab], ['sim', 'Saved rides']]} /></div>
         </header>
         {screen === 'home' && <Home tele={tele} settings={settings} onSimulate={() => update({ source: 'sim' })} />}
-        {screen === 'trip' && <Trip soc={link === 'live' || link === 'sim' ? latest?.soc ?? null : null} />}
+        {screen === 'trip' && <Trip latest={latest} battery={matlab ? 'MATLAB live' : link === 'live' ? 'Hardware live' : link === 'sim' ? 'a saved ride' : null} fahrenheit={settings.fahrenheit} />}
         {screen === 'history' && <History tele={tele} settings={settings} onPlay={(id) => { update({ source: 'sim' }); tele.play(id, 5); setScreen('home') }} />}
         {screen === 'settings' && <SettingsPage settings={settings} update={update} />}
       </main>

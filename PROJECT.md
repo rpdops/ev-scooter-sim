@@ -81,7 +81,7 @@ We compared four ideas: this one, predictive cell balancing, shared EV charging 
 | Temperature and current sensors on an ESP32 | Built. Temperature and battery voltage work. Current is not tested with a load yet. |
 | AI that warns before a fire | Working, tested on simulated faults only |
 | Second AI for range | **Changed.** Range comes from physics equations, not AI. |
-| Map-based route planner | **Partly done.** The map shows a live route and the next 10 seconds. It does not plan a trip to a destination. |
+| Map-based route planner | **Done.** Search real places, get the road route and its hills, and see if the charge is enough at your speed. Then follow the trip live. |
 | App with a live risk gauge | Done, as a website and a Flutter app |
 | Data from our own hardware | **Not yet.** The battery can be read now. Next is recording it through the website. |
 | *(not proposed)* | **Added:** the battery check-up. Works in simulation. The rig is not built yet. |
@@ -253,7 +253,7 @@ It replaces the October server, which had no trained model with it. If a newer t
 | Tab | What it does |
 |---|---|
 | Home | Charge, fire risk, temperature, rate of rise, time to 60 °C, live charts, battery check-up |
-| Trip | "Can I make it?" range calculator, and the live route map |
+| Trip | Pick From and To on a real map. It shows the road distance, hills, charge on arrival, and the fastest speed that still makes it. "Track my ride" then follows you with live battery data. |
 | History | Past alerts, and all 11 simulated rides to replay |
 | Settings | Server address, sound, units |
 
@@ -421,7 +421,7 @@ Steps for 1 and 3 are in [hardware/CHECKUP.md](hardware/CHECKUP.md), and for 2 i
 | 6 | The check-up runs, then the red alert at about 22 s | "We switched the load off and it kept heating. A healthy battery can't do that. One cell is damaged." |
 | 7 | Close the alert and click **Hard riding**. Wait 30 s. | "This one is hotter, 41 °C, but it cools down. It's fine. A normal temperature alarm gets these two backwards." |
 | 8 | Show the check-up rig, if it is built | "And here is the same test on our hardware." |
-| 9 | Trip > Live route > simulated ride | "Our second AI cleans GPS and predicts the next 10 seconds." |
+| 9 | Trip > pick From and To > Simulate this trip | "Our second AI cleans GPS and predicts the next 10 seconds." |
 
 The saved rides play at 5× speed, so say that too.
 

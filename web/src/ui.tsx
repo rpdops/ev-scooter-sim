@@ -9,6 +9,7 @@ const paths: Record<string, ReactNode> = {
   alert: <><path d="M10.3 3.8 2.7 17a2 2 0 0 0 1.73 3h15.14a2 2 0 0 0 1.73-3L13.7 3.8a2 2 0 0 0-3.4 0Z" /><path d="M12 9v4M12 17h.01" /></>,
   offline: <><path d="M3 3l18 18M8.5 16a6 6 0 0 1 7 0M5 12.5a11 11 0 0 1 4-2.3M14 9.800a11 11 0 0 1 5 2.700M12 20h.01" /></>,
   play: <path d="M7 4v16l13-8L7 4Z" />,
+  target: <><circle cx="12" cy="12" r="7" /><circle cx="12" cy="12" r="2.5" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3" /></>,
 }
 
 export function Icon({ name, size = 20 }: { name: string; size?: number }) {
