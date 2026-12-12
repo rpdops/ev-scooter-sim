@@ -50,7 +50,7 @@ Hardware and MATLAB both go through the server and the same AI. They can run at 
 
 **MATLAB.** In MATLAB, from the `matlab` folder:
 
-    stream_to_website                 % a normal city ride
+    stream_to_website                 % a menu of the 8 conditions: type 1-8
     stream_to_website('short', 225)   % a cell fails: the AI warns 47 seconds in
 
 Both ask for the server key. It is `INGEST_KEY`, on the Environment page of the Render service. On a Mac, type `python3` instead of `python`.
