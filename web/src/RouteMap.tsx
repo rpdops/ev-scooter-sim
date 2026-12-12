@@ -6,7 +6,7 @@ import type { LatLng, Route } from './useRoute'
 type Props = { route: Route | null; plan: LatLng[] | null; from: LatLng | null; to: LatLng | null }
 type Layers = { m: L.Map; plan: L.Polyline; from: L.CircleMarker; to: L.CircleMarker; raw: L.LayerGroup; clean: L.Polyline; ahead: L.Polyline; me: L.CircleMarker; end: L.CircleMarker; placed: boolean }
 
-/** The planned road (grey), and while tracking: GPS dots, cleaned path, next 10 seconds. */
+/** The planned road (grey), and during a simulated ride: GPS-like dots, the cleaned path, the next 10 seconds. */
 export default function RouteMap({ route, plan, from, to }: Props) {
   const box = useRef<HTMLDivElement>(null)
   const map = useRef<Layers | null>(null)
@@ -56,7 +56,7 @@ export default function RouteMap({ route, plan, from, to }: Props) {
     if (!here) { s.me.remove(); return }
     s.me.setLatLng(here).addTo(s.m)
     if (s.placed) s.m.panTo(here, { animate: true, duration: 0.8 })
-    else { s.m.setView(here, 17); s.placed = true }
+    else { s.m.setView(here, 15); s.placed = true }      // 20x is fast: show the neighbourhood
   }, [route])
 
   return <div className="map" ref={box} role="img" aria-label="Map of the trip" />

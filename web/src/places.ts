@@ -6,7 +6,7 @@
 import type { LatLng } from './useRoute'
 
 export type Place = { name: string; detail: string; at: LatLng }
-export type RoadRoute = { km: number; path: LatLng[]; ascent: number; descent: number; carKmh: number }
+export type RoadRoute = { km: number; path: LatLng[]; ascent: number; descent: number; profile: [number, number][]; carKmh: number }
 
 const NAYA_RAIPUR: LatLng = [21.16, 81.79]   // search is biased here when nothing else is chosen
 
@@ -76,11 +76,11 @@ export async function roadRoute(from: LatLng, to: LatLng, signal: AbortSignal): 
   const best = j.routes?.[0]
   if (j.code !== 'Ok' || !best) throw new Error('route')
   const path = best.geometry.coordinates.map(([lng, lat]): LatLng => [lat, lng])
-  const { ascent, descent } = await hills(path, signal).catch(() => ({ ascent: 0, descent: 0 }))
-  return { km: best.distance / 1000, path, ascent, descent, carKmh: best.distance / Math.max(1, best.duration) * 3.6 }
+  const { ascent, descent, profile } = await hills(path, signal).catch(() => ({ ascent: 0, descent: 0, profile: [] }))
+  return { km: best.distance / 1000, path, ascent, descent, profile, carKmh: best.distance / Math.max(1, best.duration) * 3.6 }
 }
 
-/** Metres up and down along the route, from up to 100 evenly spaced heights. */
+/** Metres up and down along the route, from up to 100 evenly spaced heights. profile = [km along the road, height m]. */
 async function hills(path: LatLng[], signal: AbortSignal) {
   const n = Math.min(100, path.length)
   const pick = Array.from({ length: n }, (_, i) => path[Math.round((i * (path.length - 1)) / Math.max(1, n - 1))])
@@ -94,20 +94,37 @@ async function hills(path: LatLng[], signal: AbortSignal) {
     const d = smooth[i] - smooth[i - 1]
     if (d > 0) ascent += d; else descent -= d
   }
-  return { ascent, descent }
+  const along = [0]
+  for (let i = 1; i < pick.length; i++) along.push(along[i - 1] + metres(pick[i - 1], pick[i]) / 1000)
+  const total = pathKm(path), scale = along.at(-1)! > 0 ? total / along.at(-1)! : 1   // straight lines between samples are a bit short
+  const profile = smooth.map((h, i): [number, number] => [+(along[i] * scale).toFixed(3), +h.toFixed(1)])
+  return { ascent, descent, profile }
+}
+
+/** Length of a path in km. */
+export function pathKm(path: LatLng[]) {
+  let m = 0
+  for (let i = 1; i < path.length; i++) m += metres(path[i - 1], path[i])
+  return m / 1000
+}
+
+/** A point part of the way along a path (0 = start, 1 = end), for a scooter riding it. */
+export function pointAlong(path: LatLng[]) {
+  const ends = [0]
+  for (let i = 1; i < path.length; i++) ends.push(ends[i - 1] + metres(path[i - 1], path[i]))
+  const total = ends.at(-1)!
+  return (share: number): LatLng => {
+    const m = Math.max(0, Math.min(1, share)) * total
+    let lo = 0, hi = ends.length - 1
+    while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (ends[mid] <= m) lo = mid; else hi = mid }
+    const k = ends[hi] > ends[lo] ? (m - ends[lo]) / (ends[hi] - ends[lo]) : 0
+    const [a, b] = [path[lo], path[hi] ?? path[lo]]
+    return [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k]
+  }
 }
 
 /** Distance in metres between two points (fine for the few km we need). */
 export function metres(a: LatLng, b: LatLng) {
   const k = Math.cos(((a[0] + b[0]) / 2) * Math.PI / 180)
   return Math.hypot((b[0] - a[0]) * 110_540, (b[1] - a[1]) * 111_320 * k)
-}
-
-/** km still to go along the route from where you are now. */
-export function kmLeft(path: LatLng[], here: LatLng) {
-  let best = 0, bestD = Infinity
-  path.forEach((p, i) => { const d = metres(p, here); if (d < bestD) { bestD = d; best = i } })
-  let m = bestD
-  for (let i = best; i < path.length - 1; i++) m += metres(path[i], path[i + 1])
-  return { km: m / 1000, offRoute: bestD > 150 }
 }

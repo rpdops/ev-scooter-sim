@@ -52,6 +52,7 @@ Hardware and MATLAB both go through the server and the same AI. They can run at 
 
     stream_to_website                 % a menu of the 8 conditions: type 1-8
     stream_to_website('short', 225)   % a cell fails: the AI warns 47 seconds in
+    ride_from_website                 % MATLAB becomes the scooter for the Trip page
 
 Both ask for the server key. It is `INGEST_KEY`, on the Environment page of the Render service. On a Mac, type `python3` instead of `python`.
 
@@ -93,6 +94,7 @@ In MATLAB, from the `matlab` folder:
 | `check_model` | Checks that Simulink and the script agree |
 | `build_scooter_model` | Rebuilds the Simulink model from code |
 | `stream_to_website('short', 225)` | Runs Simulink and shows it on the website, from 225 s |
+| `ride_from_website` | Waits for a trip from the website's Trip page, rides that road in Simulink 20× faster, and streams it back. The charge carries over between trips |
 
 ## How it works
 
@@ -115,7 +117,7 @@ The CSVs show 4 of the 224 cells, to match the 4S1P bench pack. `current_A` is f
 
 In one fault ride the AI alarmed before the fault began. To retrain: run `make_training_data` in MATLAB, then `python model/train.py 60`.
 
-**Path tracker (GRU).** It takes 20 GPS positions, cleans up the last one and predicts the next 10 seconds. It runs in the browser, under Trip > Track my ride. GPS positions are not sent to the server.
+**Path tracker (GRU).** It takes 20 GPS positions, cleans up the last one and predicts the next 10 seconds. It runs in the browser, under Trip > Start ride, on the simulated scooter's position with phone-like GPS wobble added. No real location is used.
 
 ## Limits
 

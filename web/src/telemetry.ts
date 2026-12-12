@@ -34,11 +34,15 @@ export type Sample = {
   charging: boolean
   check: Check | null
   ride: string | null    // name of the simulated ride, if it is one
+  trip: number | null    // MATLAB riding a trip from the Trip page: its number
+  km: number | null      // and how far it has got
+  kmh: number | null
+  t: number | null       // ride time, s
 }
 
 export type Link = 'connecting' | 'live' | 'offline' | 'sim'
 export type AlertEvent = { id: number; clock: Date; level: Level; reason: Reason; temp: number; rate: number; simulated: boolean }
-export type Playing = { id: string; speed: number; from: number; run: number }
+export type Playing = { id: string; speed: number; from: number; run: number; loop: boolean }
 
 const KEEP = 1200
 const clamp = (v: number) => Math.max(0, Math.min(1, v))
@@ -96,6 +100,7 @@ export function fromServer(j: Record<string, unknown>, x: number, past: Sample[]
     toCritical: verdict.level === 'critical' ? 0 : verdict.level === 'normal' ? null : minutes !== null && minutes <= 60 && rate > 0 ? minutes * 60 : timeLeft(temp, rate),
     riskFrom: check?.phase === 'done' && check.verdict !== 'unsure' ? 'Battery check-up' : j.risk_source === 'ai' ? 'AI model' : j.risk_source === 'warming up' ? 'AI is warming up' : j.risk_source === 'rules' ? 'Fixed limits only' : 'From the server',
     charging: j.charging === true, check, ride: typeof j.ride === 'string' ? j.ride : null,
+    trip: num(j.trip), km: num(j.km), kmh: num(j.kmh), t: num(j.t),
     ...verdict,
   }
 }
@@ -111,7 +116,7 @@ function fromRide(d: RideData, k: number): Sample {
   return {
     x: d.t[k], temp, rate, ambient: d.ambient[k], volts: d.volts[k], amps: d.amps[k], watts: d.watts[k],
     heat: d.heat[k], soc: d.soc[k], risk, toCritical: verdict.level === 'critical' ? 0 : verdict.level === 'normal' ? null : timeLeft(temp, rate),
-    riskFrom: check?.phase === 'done' ? 'Battery check-up' : k < 29 ? 'AI is warming up' : 'AI model', charging: false, check, ride: null, ...verdict,
+    riskFrom: check?.phase === 'done' ? 'Battery check-up' : k < 29 ? 'AI is warming up' : 'AI model', charging: false, check, ride: null, trip: null, km: null, kmh: null, t: d.t[k], ...verdict,
   }
 }
 
@@ -120,7 +125,7 @@ export function useTelemetry(settings: Settings) {
   const [samples, setSamples] = useState<Sample[]>([])
   const [link, setLink] = useState<Link>('connecting')
   const [problem, setProblem] = useState('')
-  const [playing, setPlaying] = useState<Playing>({ id: 'city', speed: 1, from: 0, run: 0 })
+  const [playing, setPlaying] = useState<Playing>({ id: 'city', speed: 1, from: 0, run: 0, loop: false })
   const [events, setEvents] = useState<AlertEvent[]>([])
   const [popup, setPopup] = useState<AlertEvent | null>(null)
   const previous = useRef<Level>('normal')
@@ -154,7 +159,7 @@ export function useTelemetry(settings: Settings) {
   useEffect(() => {
     if (source === 'sim') return
     const channel = source === 'matlab' ? 'matlab' : 'hardware'
-    const silent = source === 'matlab' ? 'MATLAB is not streaming. Run stream_to_website in MATLAB.' : 'The server is on, but the hardware is not sending readings.'
+    const silent = source === 'matlab' ? 'MATLAB is not streaming. Run stream_to_website or ride_from_website in MATLAB.' : 'The server is on, but the hardware is not sending readings.'
     reset()
     setLink('connecting')
     if (!server) { setLink('offline'); setProblem('Add the server address in Settings.'); return }
@@ -217,8 +222,8 @@ export function useTelemetry(settings: Settings) {
         notice(s, true)
         k++
         if (k >= d.t.length) {
-          if (playing.id !== 'city') return clearInterval(timer)
-          k = 0; history.length = 0          // the normal ride repeats
+          if (playing.id !== 'city' && !playing.loop) return clearInterval(timer)
+          k = 0; history.length = 0          // the normal ride repeats, and any ride on the Trip page
         }
       }
       step()
@@ -227,7 +232,7 @@ export function useTelemetry(settings: Settings) {
     return () => { stopped = true; clearInterval(timer) }
   }, [source, playing, reset, notice])
 
-  const play = useCallback((id: string, speed = 1, from = 0) => setPlaying((p) => ({ id, speed, from, run: p.run + 1 })), [])
+  const play = useCallback((id: string, speed = 1, from = 0, loop = false) => setPlaying((p) => ({ id, speed, from, loop, run: p.run + 1 })), [])
   return { samples, latest: samples.at(-1) ?? null, link, problem, playing, play, events, popup, closePopup: () => setPopup(null) }
 }
 

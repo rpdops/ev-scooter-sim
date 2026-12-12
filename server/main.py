@@ -2,8 +2,11 @@
 
 Two things can send readings here, each on its own channel:
   hardware   the ESP32, through hardware/esp32_bridge.py
-  matlab     the Simulink model, through matlab/stream_to_website.m
+  matlab     the Simulink model, through matlab/stream_to_website.m or ride_from_website.m
 The thermal AI scores every reading, and the website shows the result.
+
+Trips: the website posts a route to /api/trip. MATLAB (ride_from_website.m) picks it up,
+rides it in Simulink and streams the readings back, with how far it has got.
 
 Run:  python -m uvicorn main:app --host 0.0.0.0 --port 8000
 
@@ -52,6 +55,26 @@ class Reading(BaseModel):
     source: Source = "hardware"
     t: float | None = Field(default=None, allow_inf_nan=False)  # the sender's clock, seconds
     ride: str | None = Field(default=None, max_length=60)       # which simulated ride this is
+    trip: int | None = None                                     # the trip being ridden, if any
+    km: float | None = Field(default=None, ge=0, allow_inf_nan=False)    # distance ridden so far
+    kmh: float | None = Field(default=None, ge=0, allow_inf_nan=False)   # speed now
+
+
+class Batch(BaseModel):
+    """Several readings at once: MATLAB sends 20 a second when a ride plays 20x faster."""
+    readings: list[Reading] = Field(min_length=1, max_length=100)
+
+
+class TripRequest(BaseModel):
+    """A route picked on the website's map."""
+    start: str = Field(max_length=80)
+    end: str = Field(max_length=80)
+    km: float = Field(gt=0, le=300, allow_inf_nan=False)
+    speed: float = Field(ge=10, le=90, allow_inf_nan=False)       # km/h
+    city: bool = True
+    passenger: bool = False
+    ambient: float = Field(default=30, ge=-20, le=55, allow_inf_nan=False)
+    profile: list[tuple[float, float]] = Field(default=[], max_length=150)   # (km along the road, height m)
 
 
 class Problem(BaseModel):
@@ -84,6 +107,10 @@ class Channel:
 channels: dict[str, Channel] = {"hardware": Channel(), "matlab": Channel()}
 
 
+trip: dict = {}       # the newest trip: waiting, riding, done, empty (the battery ran out) or stopped
+trip_count = 0
+
+
 def check_key(x_api_key: str = Header(default="")):
     if INGEST_KEY and not hmac.compare_digest(x_api_key.encode(), INGEST_KEY.encode()):
         raise HTTPException(401, "Wrong or missing key")
@@ -97,6 +124,18 @@ def level(risk: float, temp: float) -> str:
 
 @app.post("/api/ingest", dependencies=[Depends(check_key)])
 async def ingest(r: Reading):
+    return await take(r)
+
+
+@app.post("/api/ingest/batch", dependencies=[Depends(check_key)])
+async def ingest_batch(b: Batch):
+    """Scores each reading in order. Replies with the last one, and stop=true if the trip was stopped."""
+    for r in b.readings:
+        last = await take(r)
+    return last
+
+
+async def take(r: Reading):
     ch = channels[r.source]
     now = time.monotonic()
     restarted = r.t is not None and ch.last_t is not None and r.t < ch.last_t
@@ -115,7 +154,7 @@ async def ingest(r: Reading):
         risk = after_checkup(risk, r.cell_temperature, r.temperature_gradient, r.check.verdict)
     left = seconds_to_critical(r.cell_temperature, r.temperature_gradient)
     ch.latest = {
-        "source": r.source, "ride": r.ride,
+        "source": r.source, "ride": r.ride, "t": r.t, "trip": r.trip, "km": r.km, "kmh": r.kmh,
         "soc": round(r.soc, 2), "voltage": round(r.voltage, 2), "current": round(r.current, 2),
         "power": round(r.power, 2), "temperature": round(r.cell_temperature, 2),
         "ambient_temperature": round(r.ambient_temperature, 2),
@@ -128,13 +167,44 @@ async def ingest(r: Reading):
         "check": r.check.model_dump() if r.check else None,
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
+    if r.trip is not None and trip.get("id") == r.trip and trip["status"] == "waiting":
+        trip["status"] = "riding"
     ch.samples.append(ch.latest)
     for ws in list(ch.clients):
         try:
             await ws.send_json(ch.latest)
         except Exception:
             ch.clients.discard(ws)
-    return ch.latest
+    return {**ch.latest, "stop": r.trip is not None and (trip.get("id") != r.trip or trip["status"] == "stopped")}
+
+
+@app.post("/api/trip")
+async def new_trip(t: TripRequest):
+    """From the website. No key: anyone with the page can start a simulated ride."""
+    global trip, trip_count
+    trip_count += 1
+    trip = {**t.model_dump(), "id": trip_count, "status": "waiting"}
+    return trip
+
+
+@app.get("/api/trip")
+async def get_trip():
+    return trip
+
+
+@app.post("/api/trip/stop")
+async def stop_trip():
+    if trip and trip["status"] in ("waiting", "riding"):
+        trip["status"] = "stopped"
+    return trip
+
+
+@app.post("/api/trip/done", dependencies=[Depends(check_key)])
+async def trip_done(id: int, empty: bool = False):
+    """From MATLAB, when the ride reaches the end, or the battery runs out first (empty)."""
+    if trip.get("id") == id and trip["status"] in ("waiting", "riding"):
+        trip["status"] = "empty" if empty else "done"
+    return trip
 
 
 @app.post("/api/problem", dependencies=[Depends(check_key)])

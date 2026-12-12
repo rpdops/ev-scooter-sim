@@ -301,3 +301,11 @@ h3 { margin-bottom: 8px; font-size: 15px; font-weight: 400; }
   .check ol { grid-template-columns: 1fr 1fr; }
   .demos > div { display: flex; flex-wrap: wrap; } .demos .primary { min-height: 46px; padding: 0 22px; border-radius: 12px; }
 }
+
+/* Trip stays open behind the other tabs, so a ride keeps going */
+.keep:not([hidden]) { display: contents; }
+.trip fieldset { border: 0; margin: 0; padding: 0; min-width: 0; display: grid; gap: inherit; }
+.trip fieldset:disabled { opacity: 0.6; }
+.track .strip { grid-template-columns: repeat(4, auto); justify-content: space-between; }
+.track .strip dd { font-size: 16px; white-space: nowrap; }
+.verdict .buttons { margin-top: 12px; }

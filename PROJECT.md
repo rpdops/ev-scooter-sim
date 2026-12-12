@@ -81,7 +81,7 @@ We compared four ideas: this one, predictive cell balancing, shared EV charging 
 | Temperature and current sensors on an ESP32 | Built. Temperature and battery voltage work. Current is not tested with a load yet. |
 | AI that warns before a fire | Working, tested on simulated faults only |
 | Second AI for range | **Changed.** Range comes from physics equations, not AI. |
-| Map-based route planner | **Done.** Search real places, get the road route and its hills, and see if the charge is enough at your speed. Then follow the trip live. |
+| Map-based route planner | **Done.** Search real places, get the road route and its hills, and see if the charge is enough at your speed. Then press Start ride: MATLAB (`ride_from_website`) rides that road, with its hills, in Simulink at 20×, and the map and battery update live. A saved ride can stand in for MATLAB. The hardware is not used for trips: it runs on a fixed power supply, so its charge never falls. |
 | App with a live risk gauge | Done, as a website and a Flutter app |
 | Data from our own hardware | **Not yet.** The battery can be read now. Next is recording it through the website. |
 | *(not proposed)* | **Added:** the battery check-up. Works in simulation. The rig is not built yet. |
@@ -253,7 +253,7 @@ It replaces the October server, which had no trained model with it. If a newer t
 | Tab | What it does |
 |---|---|
 | Home | Charge, fire risk, temperature, rate of rise, time to 60 °C, live charts, battery check-up |
-| Trip | Pick From and To on a real map. It shows the road distance, hills, charge on arrival, and the fastest speed that still makes it. "Track my ride" then follows you with live battery data. |
+| Trip | Pick From and To on a real map. It shows the road distance, hills, charge on arrival, and the fastest speed that still makes it. "Start ride" sends the trip to MATLAB, which rides it 20× faster; the scooter moves along the map with the live battery. |
 | History | Past alerts, and all 11 simulated rides to replay |
 | Settings | Server address, sound, units |
 
@@ -408,6 +408,7 @@ Steps for 1 and 3 are in [hardware/CHECKUP.md](hardware/CHECKUP.md), and for 2 i
 2. Plug in the ESP32. **Close the Arduino Serial Monitor**, because only one program can use the USB port.
 3. Start the bridge: `python hardware/esp32_bridge.py --online`
 4. Open MATLAB in the `matlab` folder, and type `stream_to_website('short', 225)` without pressing Enter.
+5. For step 9, after step 3 is done, run `ride_from_website` in MATLAB. Leave it running.
 
 ### What to show (about 6 minutes)
 
@@ -421,7 +422,7 @@ Steps for 1 and 3 are in [hardware/CHECKUP.md](hardware/CHECKUP.md), and for 2 i
 | 6 | The check-up runs, then the red alert at about 22 s | "We switched the load off and it kept heating. A healthy battery can't do that. One cell is damaged." |
 | 7 | Close the alert and click **Hard riding**. Wait 30 s. | "This one is hotter, 41 °C, but it cools down. It's fine. A normal temperature alarm gets these two backwards." |
 | 8 | Show the check-up rig, if it is built | "And here is the same test on our hardware." |
-| 9 | Trip > pick From and To > Simulate this trip | "Our second AI cleans GPS and predicts the next 10 seconds." |
+| 9 | Click **MATLAB**, then Trip > pick From and To > **Start ride** | "MATLAB is the scooter now. It rides this real road, with these hills, 20× faster, and the battery is live from Simulink. Our second AI cleans the GPS and predicts the next 10 seconds." |
 
 The saved rides play at 5× speed, so say that too.
 

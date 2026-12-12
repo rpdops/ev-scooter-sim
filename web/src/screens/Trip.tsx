@@ -1,18 +1,29 @@
-import { Suspense, lazy, useEffect, useRef, useState } from 'react'
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
 import { fastestSpeed, planRoad, RESERVE } from '../range'
-import { kmLeft, roadRoute, searchPlaces, type Place, type RoadRoute } from '../places'
-import { useRoute, type LatLng } from '../useRoute'
+import { roadRoute, searchPlaces, type Place, type RoadRoute } from '../places'
+import { useRoute, type Drive, type LatLng } from '../useRoute'
 import { COPY, type Sample } from '../telemetry'
-import { showTemp } from '../settings'
+import { serverUrl, showTemp, type Source } from '../settings'
 import { Choice, Icon } from '../ui'
 
 const RouteMap = lazy(() => import('../RouteMap'))
 
-type Road = { state: 'none' | 'loading' | 'ok' | 'error'; data?: RoadRoute }
-type Props = { latest: Sample | null; battery: string | null; fahrenheit: boolean }
+const PACE = 20     // the ride plays 20x faster than real time
 
-/** Plan a real trip, see if the charge is enough, then follow it live. battery = where the charge comes from, or null. */
-export function Trip({ latest, battery, fahrenheit }: Props) {
+type Road = { state: 'none' | 'loading' | 'ok' | 'error'; data?: RoadRoute }
+/** A ride under way. matlab: MATLAB rides it in Simulink. saved: a saved recording plays while the scooter moves. */
+type Ride = {
+  n: number; mode: 'matlab' | 'saved'; id: number | null; began: number; soc0: number
+  state: 'sending' | 'waiting' | 'riding' | 'done' | 'empty' | 'stopped' | 'error'
+  msg: string; endKm: number | null; endSec?: number
+}
+type Props = {
+  latest: Sample | null; source: Source; battery: string | null; fahrenheit: boolean; server: string
+  savedRide: string; play: (id: string, speed?: number, from?: number, loop?: boolean) => void; onSource: (s: Source) => void
+}
+
+/** Plan a real trip, see if the charge is enough, then let MATLAB or a saved ride ride it on the map. */
+export function Trip({ latest, source, battery, fahrenheit, server, savedRide, play, onSource }: Props) {
   const [from, setFrom] = useState<Place | null>(null)
   const [to, setTo] = useState<Place | null>(null)
   const [road, setRoad] = useState<Road>({ state: 'none' })
@@ -20,12 +31,16 @@ export function Trip({ latest, battery, fahrenheit }: Props) {
   const [passenger, setPassenger] = useState(false)
   const [city, setCity] = useState(true)
   const [manualKm, setManualKm] = useState(25)
-  const [track, setTrack] = useState<'phone' | 'demo' | null>(null)
-  const path = road.data?.path ?? null
-  const route = useRoute(track, path ? { path, kmh: speed } : null)
+  const [ride, setRide] = useState<Ride | null>(null)
+  const [, tick] = useState(0)
+  const latestRef = useRef(latest)
+  const lastSec = useRef(0)
+  const lastShare = useRef(0)
+  latestRef.current = latest
+  const d = road.data
+  const hardware = source === 'live'
 
   useEffect(() => {
-    setTrack(null)
     if (!from || !to) return setRoad({ state: 'none' })
     const stop = new AbortController()
     setRoad({ state: 'loading' })
@@ -35,111 +50,220 @@ export function Trip({ latest, battery, fahrenheit }: Props) {
     return () => stop.abort()
   }, [from, to])
 
-  const soc = battery ? latest?.soc ?? null : null
-  const charge = soc ?? 0
-  const d = road.data
+  const api = (path: string, body?: unknown) => fetch(`${serverUrl(server)}${path}`, {
+    method: body === undefined ? 'GET' : 'POST', cache: 'no-store', signal: AbortSignal.timeout(15_000),
+    headers: { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body),
+  }).then((r) => r.ok ? r.json() : Promise.reject(new Error(`error ${r.status}`)))
+
+  // Changing the battery source ends the ride. The page stays open behind the other tabs, so a ride keeps going on Home.
+  const rideRef = useRef(ride)
+  rideRef.current = ride
+  useEffect(() => () => { if (rideRef.current?.mode === 'matlab' && rideRef.current.id) api('/api/trip/stop', {}).catch(() => {}) }, [source]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setRide(null) }, [source])
+
+  // How far along the road the scooter is: 0 to 1.
+  const share = () => {
+    const r = rideRef.current, l = latestRef.current
+    if (!r || !d) return 0
+    if (r.endKm !== null) return r.endKm / d.km
+    if (r.mode === 'saved') return ((Date.now() - r.began) / 1000) * PACE * (speed / 3600) / d.km
+    if (l?.trip === r.id && l.km !== null) {
+      const ahead = Math.min(PACE, (Date.now() / 1000 - l.x) * PACE)    // ride-seconds since this reading
+      lastShare.current = Math.max(lastShare.current, (l.km + ((l.kmh ?? 0) / 3600) * ahead) / d.km)
+    }
+    return lastShare.current
+  }
+  const drive = useMemo<Drive | null>(() => ride && d ? { id: ride.n, path: d.path, share, pace: PACE } : null, [ride?.n, d]) // eslint-disable-line react-hooks/exhaustive-deps
+  const route = useRoute(drive)
+  const riding = ride !== null && ['sending', 'waiting', 'riding'].includes(ride.state)
+
+  // MATLAB: watch the trip on the server until it is ridden.
+  useEffect(() => {
+    if (!ride || ride.mode !== 'matlab' || !riding || ride.id === null) return
+    let stopped = false
+    const look = () => api('/api/trip').then((t: { id?: number; status?: string }) => {
+      if (stopped) return
+      const l = latestRef.current
+      setRide((r) => {
+        if (!r || r.n !== ride.n) return r
+        if (t.id !== r.id) return { ...r, state: 'stopped', msg: 'Someone started another trip, so this one ended.' }
+        if (t.status === 'stopped') return { ...r, state: 'stopped', msg: '' }
+        if (t.status === 'done') return { ...r, state: 'done', endKm: d!.km, endSec: lastSec.current }
+        if (t.status === 'empty') return { ...r, state: 'empty', endKm: (l?.trip === r.id && l.km !== null ? l.km / d!.km : lastShare.current) * d!.km, endSec: lastSec.current }
+        if (t.status === 'riding') return { ...r, state: 'riding', msg: '' }
+        return Date.now() - r.began > 12_000 ? { ...r, msg: 'MATLAB has not picked up the trip yet. In MATLAB, run ride_from_website.' } : r
+      })
+    }).catch(() => {})
+    const timer = window.setInterval(look, 2000)
+    return () => { stopped = true; clearInterval(timer) }
+  }, [ride?.n, ride?.id, riding]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Saved ride: arrive when the scooter reaches the end. Redraw the clock every second.
+  useEffect(() => {
+    if (!riding) return
+    const timer = window.setInterval(() => {
+      tick((n) => n + 1)
+      const r = rideRef.current
+      if (r?.mode === 'saved' && d && share() >= 1) setRide({ ...r, state: 'done', endKm: d.km, endSec: (d.km / speed) * 3600 })
+    }, 1000)
+    return () => clearInterval(timer)
+  }, [riding]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const usable = !hardware && battery !== null
+  const liveSoc = usable ? latest?.soc ?? null : null
   const trip = { km: d?.km ?? manualKm, ascent: d?.ascent ?? 0, descent: d?.descent ?? 0, speed, passenger, city }
+
+  // Where the scooter is, and the charge now. A saved recording is not this road, so its charge is worked out from the distance.
+  const kmNow = ride && d ? Math.min(d.km, share() * d.km) : 0
+  const part = d ? kmNow / Math.max(0.01, d.km) : 0
+  const sharePart = (k: number) => ({ ...trip, km: trip.km * k, ascent: trip.ascent * k, descent: trip.descent * k })
+  const soc = ride?.mode === 'saved' ? Math.max(0, ride.soc0 - planRoad(sharePart(part), 0).used) : liveSoc ?? (ride ? ride.soc0 : null)
+  const charge = soc ?? 0
   const plan = planRoad(trip, charge)
   const fastest = fastestSpeed(trip, charge)
+  const rest = ride && d ? planRoad(sharePart(1 - part), charge) : null
+  const finished = ride?.state === 'done'
+  const empty = ride?.state === 'empty' || (ride?.mode === 'matlab' && riding && liveSoc !== null && liveSoc <= 0.5)
 
-  // While riding: what is left of the route, at the speed you are really doing.
-  const here = route.clean.at(-1) ?? route.raw.at(-1)
-  const kmh = route.speed * 3.6
-  const left = track && d && here ? kmLeft(d.path, here) : null
-  const share = left && d ? Math.min(1, left.km / Math.max(0.01, d.km)) : 1
-  const now = left && d ? planRoad({ ...trip, km: left.km, speed: kmh >= 10 ? kmh : speed, ascent: d.ascent * share, descent: d.descent * share }, charge) : null
-  const arrived = left !== null && left.km < 0.05
-
-  const verdict = now ?? plan
-  const tone = soc === null ? 'off' : arrived ? 'normal' : verdict.arriveSoc < 0 ? 'critical' : verdict.arriveSoc < RESERVE ? 'warning' : 'normal'
-  const kmToGo = now && left ? left.km : trip.km
-  const title = soc === null ? 'Waiting for the battery' : arrived ? 'You have arrived' : tone === 'critical' ? 'Not enough charge' : tone === 'warning' ? 'You will only just make it' : 'Yes, you will make it'
-  const line = soc === null ? 'Choose Hardware, MATLAB or Saved rides at the top. The charge comes from there.' : arrived ? `With ${Math.round(charge)}% left`
+  const verdict = rest ?? plan
+  const tone = soc === null ? 'off' : finished ? 'normal' : empty || verdict.arriveSoc < 0 ? 'critical' : verdict.arriveSoc < RESERVE ? 'warning' : 'normal'
+  const kmToGo = d ? d.km - kmNow : trip.km
+  const title = hardware ? 'Trips use MATLAB or a saved ride' : soc === null ? 'Waiting for the battery' : finished ? 'Arrived' : empty ? 'The battery ran out'
+    : tone === 'critical' ? 'Not enough charge' : tone === 'warning' ? 'You will only just make it' : 'Yes, you will make it'
+  const line = hardware ? 'The bench battery runs on a fixed power supply, so its charge never falls. Choose MATLAB or Saved rides at the top.'
+    : soc === null ? (source === 'matlab' ? 'Waiting for MATLAB. In MATLAB, run ride_from_website.' : 'Waiting for the saved ride to load.')
+    : finished ? `With ${Math.round(charge)}% left`
+    : empty ? `It stopped after ${kmNow.toFixed(1)} of ${trip.km.toFixed(1)} km.`
     : verdict.arriveSoc < 0 ? `You would stop about ${Math.max(1, Math.round(kmToGo - verdict.range))} km short. Charge to ${Math.min(100, Math.ceil(verdict.needed))}% first.`
     : `You arrive with about ${Math.round(verdict.arriveSoc)}% left`
 
   const minutes = Math.round((trip.km / speed) * 60)
   const places = from && to
+  let rideSec = !ride ? 0 : ride.mode === 'saved' ? Math.min((Date.now() - ride.began) / 1000 * PACE, (trip.km / speed) * 3600) : latest?.trip === ride.id ? latest?.t ?? 0 : 0
+  if (ride?.endSec !== undefined) rideSec = ride.endSec
+  else if (riding && rideSec > lastSec.current) lastSec.current = rideSec
+  const nowKmh = ride?.mode === 'saved' ? (finished ? 0 : speed) : latest?.trip === ride?.id ? latest?.kmh ?? 0 : 0
+
+  const start = () => {
+    if (!d || soc === null) return
+    const n = (ride?.n ?? 0) + 1
+    lastSec.current = 0
+    lastShare.current = 0
+    if (source === 'sim') {
+      play(savedRide, PACE, 0, true)
+      return setRide({ n, mode: 'saved', id: null, began: Date.now(), soc0: charge, state: 'riding', msg: '', endKm: null })
+    }
+    setRide({ n, mode: 'matlab', id: null, began: Date.now(), soc0: charge, state: 'sending', msg: '', endKm: null })
+    api('/api/trip', {
+      start: from!.name.slice(0, 80), end: to!.name.slice(0, 80), km: Math.min(300, d.km), speed, city, passenger,
+      profile: d.profile.length ? d.profile : [[0, 0], [d.km, 0]],
+    }).then((t: { id: number }) => setRide((r) => r?.n === n ? { ...r, id: t.id, state: 'waiting', began: Date.now() } : r))
+      .catch(() => setRide((r) => r?.n === n ? { ...r, state: 'error', msg: 'Could not reach the server. Check Settings and the internet.' } : r))
+  }
+  const stop = () => {
+    if (ride?.mode === 'matlab' && riding) api('/api/trip/stop', {}).catch(() => {})
+    if (ride?.mode === 'saved') play(savedRide, 1)
+    setRide(null)
+  }
 
   return (
     <div className="page trip">
       <header className="trip-head">
         <h1>Trip</h1>
-        <p>Pick where you are going. We check the road, the hills and your charge.</p>
+        <p>Pick where you are going. We check the road, the hills and your charge, then ride it.</p>
       </header>
       <div className="trip-layout">
         <div className="trip-panel">
-          <section className={`card status verdict ${tone}`} aria-live="polite">
-            <div><h2>{title}</h2><p>{line}</p></div>
-            {soc !== null && <div className="big">{arrived ? Math.round(charge) : Math.max(0, Math.round(verdict.arriveSoc))}<small>% on arrival</small></div>}
+          <section className={`card status verdict ${hardware ? 'off' : tone}`} aria-live="polite">
+            <div><h2>{title}</h2><p>{line}</p>
+              {hardware && <div className="buttons"><button className="secondary" onClick={() => onSource('matlab')}>Use MATLAB</button><button className="secondary" onClick={() => onSource('sim')}>Use a saved ride</button></div>}</div>
+            {soc !== null && !hardware && <div className="big">{finished || empty ? Math.round(charge) : Math.max(0, Math.round(verdict.arriveSoc))}<small>{finished || empty ? '% left' : '% on arrival'}</small></div>}
           </section>
 
           <section className="card places">
             <h2>Where to</h2>
-            <PlaceField label="From" value={from} onPick={setFrom} near={to?.at ?? null} mine />
-            <PlaceField label="To" value={to} onPick={setTo} near={from?.at ?? null} />
+            <fieldset disabled={riding}>
+              <PlaceField label="From" value={from} onPick={(p) => { setFrom(p); setRide(null) }} near={to?.at ?? null} mine />
+              <PlaceField label="To" value={to} onPick={(p) => { setTo(p); setRide(null) }} near={from?.at ?? null} />
+            </fieldset>
             {road.state === 'loading' && <p className="road-line">Finding the road</p>}
             {road.state === 'error' && <p className="road-line bad">Could not find a road between these places. Check the internet, or set the distance below.</p>}
             {d && <dl className="facts">
               <div><dt>Road distance</dt><dd>{d.km.toFixed(1)} km</dd></div>
               <div><dt>Hills</dt><dd>+{Math.round(d.ascent)} m / −{Math.round(d.descent)} m</dd></div>
-              <div><dt>Time at {speed} km/h</dt><dd>{minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`}</dd></div>
+              <div><dt>Time at {speed} km/h</dt><dd>{clock(minutes * 60)}</dd></div>
             </dl>}
             {!d && <Slider label={places ? 'Distance' : 'No places yet? Distance'} value={manualKm} set={setManualKm} min={1} max={180} text={`${manualKm} km`} />}
           </section>
 
           <section className="card riding">
             <h2>How you will ride</h2>
-            <Slider label="Riding speed" value={speed} set={setSpeed} min={20} max={80} step={5} text={`${speed} km/h`} />
-            {soc !== null && <p className={`hint ${fastest === null ? 'bad' : ''}`}>{fastest === null ? `Even at 20 km/h this needs more charge.` : fastest < speed ? `Slow to ${fastest} km/h to arrive with ${RESERVE}% left.` : fastest === 80 ? `Even at 80 km/h you keep ${RESERVE}% or more.` : `Up to ${fastest} km/h still leaves ${RESERVE}%.`}</p>}
-            <div className="pair">
-              <div><h3>Road</h3><Choice label="Road" options={[[true, 'City'], [false, 'Open road']]} value={city} onChange={setCity} /></div>
-              <div><h3>Riders</h3><Choice label="Riders" options={[[false, 'Just me'], [true, 'With passenger']]} value={passenger} onChange={setPassenger} /></div>
-            </div>
+            <fieldset disabled={riding}>
+              <Slider label="Riding speed" value={speed} set={setSpeed} min={20} max={80} step={5} text={`${speed} km/h`} />
+              {soc !== null && !ride && <p className={`hint ${fastest === null ? 'bad' : ''}`}>{fastest === null ? `Even at 20 km/h this needs more charge.` : fastest < speed ? `Slow to ${fastest} km/h to arrive with ${RESERVE}% left.` : fastest === 80 ? `Even at 80 km/h you keep ${RESERVE}% or more.` : `Up to ${fastest} km/h still leaves ${RESERVE}%.`}</p>}
+              <div className="pair">
+                <div><h3>Road</h3><Choice label="Road" options={[[true, 'City'], [false, 'Open road']]} value={city} onChange={setCity} /></div>
+                <div><h3>Riders</h3><Choice label="Riders" options={[[false, 'Just me'], [true, 'With passenger']]} value={passenger} onChange={setPassenger} /></div>
+              </div>
+            </fieldset>
             <p className="charge-live"><span>Battery charge</span>{soc !== null
               ? <><strong>{Math.round(soc)}%</strong><small><i />{battery}</small></>
-              : <small className="none">Not connected</small>}</p>
+              : <small className="none">{hardware ? 'Not used for trips' : 'Not connected'}</small>}</p>
           </section>
 
           <section className="card track">
-            <h2>Track my ride</h2>
-            {!track ? <>
-              <p>{d ? 'Follow this trip live. The answer above updates with the distance left and your real speed.' : 'Follow your ride live. Pick a place first to see the distance left.'}</p>
+            <h2>Ride it</h2>
+            {!ride ? <>
+              <p>{hardware ? 'Choose MATLAB or Saved rides at the top first.'
+                : !d ? 'Pick From and To first. The scooter rides the real road.'
+                : source === 'matlab' ? `MATLAB rides this road in the Simulink model, with these hills, ${PACE}× faster than real time. The battery numbers are live from the model.`
+                : `A saved recording plays while the scooter rides this road, ${PACE}× faster than real time. The charge is worked out from the distance.`}</p>
               <div className="buttons">
-                <button className="primary" onClick={() => setTrack('phone')}><Icon name="route" size={18} />Track my ride</button>
-                <button className="secondary" onClick={() => setTrack('demo')}>{d ? 'Simulate this trip' : 'Show a simulated ride'}</button>
+                <button className="primary" onClick={start} disabled={!d || soc === null}><Icon name="route" size={18} />Start ride</button>
               </div>
             </> : <>
               <dl className="strip">
-                <div><dt>Speed</dt><dd>{route.status ? '--' : `${Math.round(kmh)} km/h`}</dd></div>
-                <div><dt>Ridden</dt><dd>{route.km.toFixed(2)} km</dd></div>
-                <div><dt>Left to go</dt><dd>{left ? `${left.km.toFixed(1)} km` : '--'}</dd></div>
+                <div><dt>Speed</dt><dd>{Math.round(nowKmh)} km/h</dd></div>
+                <div><dt>Ridden</dt><dd>{kmNow.toFixed(1)} km</dd></div>
+                <div><dt>Left</dt><dd>{Math.max(0, kmToGo).toFixed(1)} km</dd></div>
+                <div><dt>Ride time</dt><dd>{clock(rideSec)}</dd></div>
               </dl>
-              <Battery latest={latest} battery={battery} fahrenheit={fahrenheit} />
-              <p className="hint">{track === 'demo' ? 'Simulated ride. ' : ''}{left?.offRoute ? 'You are off the planned road. ' : ''}{route.miss === null ? 'The first path prediction is checked after 10 seconds.' : `The path prediction from 10 s ago was off by ${Math.round(route.miss)} m.`}</p>
-              <button className="secondary" onClick={() => setTrack(null)}>Stop tracking</button>
+              {liveSoc === null && ride.mode === 'matlab' ? <p className="battery off">MATLAB is getting the Simulink model ready.</p> : <Battery latest={latest} battery={battery} fahrenheit={fahrenheit} />}
+              <p className="hint">{ride.state === 'sending' ? 'Sending the trip to the server.' : ride.state === 'waiting' && !ride.msg ? 'Waiting for MATLAB to start the ride.' : ''}
+                {ride.msg ? `${ride.msg} ` : ''}
+                {riding && ride.state === 'riding' && (route.miss === null ? 'The path tracker checks its first guess after 10 ride-seconds.' : `The path tracker's guess from 10 ride-seconds ago was off by ${Math.round(route.miss)} m.`)}
+                {ride.state === 'stopped' && !ride.msg ? 'The ride was stopped.' : ''}</p>
+              <div className="buttons">
+                {riding ? <button className="secondary" onClick={stop}>Stop ride</button>
+                  : <><button className="primary" onClick={start} disabled={!d || soc === null}>Ride again</button><button className="secondary" onClick={stop}>Done</button></>}
+              </div>
             </>}
           </section>
         </div>
 
         <section className="card trip-map">
-          <Suspense fallback={<div className="map" />}><RouteMap route={track ? route : null} plan={path} from={from?.at ?? null} to={to?.at ?? null} /></Suspense>
-          {track && route.status && <p className="map-status" role="status">{route.status}</p>}
-          {!track && !path && <p className="map-status">Choose where you are going, and the road appears here.</p>}
+          <Suspense fallback={<div className="map" />}><RouteMap route={ride ? route : null} plan={d?.path ?? null} from={from?.at ?? null} to={to?.at ?? null} /></Suspense>
+          {ride && route.status && <p className="map-status" role="status">{route.status}</p>}
+          {!ride && !d && <p className="map-status">Choose where you are going, and the road appears here.</p>}
           <ul className="legend">
             <li className="plan">Planned road</li>
-            {track && <><li className="raw">GPS readings</li><li className="clean">Cleaned path</li><li className="ahead">Next 10 seconds</li></>}
+            {ride && <><li className="raw">Simulated GPS</li><li className="clean">Cleaned path</li><li className="ahead">Next 10 seconds</li></>}
           </ul>
         </section>
       </div>
-      <p className="note">The two places go to free OpenStreetMap services to find the road and the hills. Your live position stays on this phone. The estimate is for a full-size 3.98 kWh scooter battery, using the same constants as our MATLAB model. The charge is the one on Home.</p>
+      <p className="note">The two places go to free OpenStreetMap services to find the road and the hills. Nothing uses your live position: the ride is simulated. The estimate is for a full-size 3.98 kWh scooter battery, using the same constants as our MATLAB model.</p>
     </div>
   )
 }
 
+const clock = (sec: number) => {
+  const m = Math.round(sec / 60)
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`
+}
+
 /** Live battery while riding: the same data as the Home screen. */
-function Battery({ latest, battery, fahrenheit }: Props) {
-  if (!battery || !latest) return <p className="battery off">No live battery. Choose Hardware or MATLAB at the top to see it here.</p>
+function Battery({ latest, battery, fahrenheit }: { latest: Sample | null; battery: string | null; fahrenheit: boolean }) {
+  if (!battery || !latest) return <p className="battery off">No live battery yet.</p>
   const copy = COPY[latest.reason]
   return (
     <dl className={`battery ${latest.level}`}>
