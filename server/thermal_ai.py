@@ -1,6 +1,9 @@
 """Runs the trained thermal AI with plain NumPy, so the server needs no PyTorch.
 
-The weights come from model/train.py. See model/thermal_model.py for the design.
+The fire-risk model (model/train_risk.py) is used when its files are here: a Bi-LSTM
+that reads the last 30 seconds and gives the risk for the next 2 minutes directly.
+Otherwise the older healthy-ride model (model/train.py) is used, which only spots
+readings that look unlike a healthy ride. See model/thermal_model.py for both.
 """
 import json
 import math
@@ -10,11 +13,12 @@ from pathlib import Path
 import numpy as np
 
 HERE = Path(__file__).parent / "model"
-CONFIG = json.loads((HERE / "model_config.json").read_text())
-W = dict(np.load(HERE / "weights.npz"))
+RISK_MODEL = (HERE / "risk_config.json").exists()
+CONFIG = json.loads((HERE / ("risk_config.json" if RISK_MODEL else "model_config.json")).read_text())
+W = dict(np.load(HERE / ("risk_weights.npz" if RISK_MODEL else "weights.npz")))
 FEATURES = CONFIG["features"]
 SEQ_LEN, HOLD = CONFIG["seq_len"], CONFIG["hold_s"]
-TAU_WARNING, TAU_CRITICAL = CONFIG["tau_warning"], CONFIG["tau_critical"]
+TAU_WARNING, TAU_CRITICAL = CONFIG.get("tau_warning", 1.0), CONFIG.get("tau_critical", 6.0)
 MEAN, STD = np.array(CONFIG["scaler_mean"]), np.array(CONFIG["scaler_std"])
 
 WARM_C, CRITICAL_C, RATE_ALERT = 45.0, 60.0, 0.10
@@ -53,6 +57,31 @@ def rebuild_error(window):
     for layer in (0, 1):
         d = _layer(d, "decoder", layer)
     return float(((d @ W["output_layer.weight"].T + W["output_layer.bias"] - x) ** 2).mean())
+
+
+def _encode(x):
+    h = x
+    for layer in (0, 1):
+        h = np.hstack([_layer(h, "encoder", layer), _layer(h, "encoder", layer, reverse=True)])
+    a = h @ W["attention.weight"][0] + W["attention.bias"][0]
+    a = np.exp(a - a.max())
+    return (a / a.sum()) @ h
+
+
+def predict_risk(window):
+    """The fire-risk model: risk 0 to 1 for the next 2 minutes, from the last 30 readings."""
+    s = _encode((np.asarray(window) - MEAN) / STD)
+    h = np.maximum(0, W["head1.weight"] @ s + W["head1.bias"])
+    return float(_sigmoid(W["head2.weight"][0] @ h + W["head2.bias"][0]))
+
+
+def combine_risk(ai, temp, rate):
+    """The fire-risk model's answer, with the fixed limits as a floor.
+    Critical (0.7) from the AI alone also needs real heat, so it cannot fire on a cool pack."""
+    risk = combine(None, temp, rate)
+    if ai is not None:
+        risk = max(risk, ai if temp >= 50 else min(ai, 0.69))
+    return min(1.0, risk)
 
 
 def combine(error, temp, rate):
@@ -105,6 +134,10 @@ class ThermalAI:
         self.window.append([reading[f] for f in FEATURES])
         if len(self.window) < SEQ_LEN:
             return combine(None, temp, rate), "warming up"
+        if RISK_MODEL:
+            self.recent.append(predict_risk(self.window))
+            # The average of the last few seconds, so the meter moves smoothly.
+            return combine_risk(sum(self.recent) / len(self.recent), temp, rate), "ai"
         self.recent.append(rebuild_error(self.window))
         # An odd reading must last a few seconds before it counts.
         steady = min(min(self.recent), TAU_WARNING * 0.99 if len(self.recent) < HOLD else math.inf)

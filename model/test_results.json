@@ -1,27 +1,201 @@
 {
-  "healthy_test_rides": 60,
-  "fault_test_rides": 60,
-  "fault_rides_that_reach_60C": 53,
-  "ai": {
-    "faults_caught": 60,
-    "false_alarms": 0,
-    "alarmed_before_fault_began": 1,
-    "median_warning_before_60C_s": 192.0,
-    "shortest_warning_s": 120
-  },
-  "rule_dTdt_0.10": {
-    "faults_caught": 60,
-    "false_alarms": 0,
-    "median_warning_before_60C_s": 119.0,
-    "shortest_warning_s": 4
-  },
-  "rule_dTdt_0.05": {
-    "faults_caught": 60,
-    "false_alarms": 0,
-    "median_warning_before_60C_s": 166.0,
-    "shortest_warning_s": 112
-  },
-  "median_temp_at_ai_alert_C": 35.3,
-  "error_healthy_median": 0.0132217425853014,
-  "error_at_60C_median": 168.42491149902344
+  "test_rides": 300,
+  "horizon_s": 120,
+  "mean_error": 0.048,
+  "calm_rides": 152,
+  "false_warnings_on_calm_rides": 17,
+  "risky_rides": 148,
+  "risky_rides_warned": 145,
+  "warned_before_the_45C_rule": 57,
+  "of_rides_that_reach_45C": 107,
+  "median_s_before_45C_rule": 48.0,
+  "rides_reaching_60C": 60,
+  "median_warning_s_before_60C": 232.0,
+  "shortest_warning_s_before_60C": 135,
+  "conditions": {
+    "active_cooling_zone": {
+      "peak_C": 37.2,
+      "ai_risk_at": {
+        "30": 0.01,
+        "60": 0.02,
+        "120": 0.02,
+        "240": 0.04,
+        "300": 0.05,
+        "450": 0.07,
+        "600": 0.11
+      },
+      "true_risk_at": {
+        "30": 0.0,
+        "60": 0.0,
+        "120": 0.02,
+        "240": 0.04,
+        "300": 0.05,
+        "450": 0.08,
+        "600": 0.09
+      },
+      "ai_warning_s": null,
+      "ai_critical_s": null
+    },
+    "critical_threshold": {
+      "peak_C": 63.0,
+      "ai_risk_at": {
+        "30": 0.54,
+        "60": 0.56,
+        "120": 0.59,
+        "240": 0.63,
+        "300": 0.66,
+        "450": 0.71,
+        "600": 0.74
+      },
+      "true_risk_at": {
+        "30": 0.56,
+        "60": 0.58,
+        "120": 0.6,
+        "240": 0.66,
+        "300": 0.68,
+        "450": 0.75,
+        "600": 0.76
+      },
+      "ai_warning_s": 29,
+      "ai_critical_s": 423
+    },
+    "high_heat_generation": {
+      "peak_C": 39.7,
+      "ai_risk_at": {
+        "30": 0.0,
+        "60": 0.01,
+        "120": 0.01,
+        "240": 0.03,
+        "300": 0.06,
+        "450": 0.19,
+        "600": 0.34
+      },
+      "true_risk_at": {
+        "30": 0.0,
+        "60": 0.0,
+        "120": 0.0,
+        "240": 0.05,
+        "300": 0.08,
+        "450": 0.17,
+        "600": 0.19
+      },
+      "ai_warning_s": null,
+      "ai_critical_s": null
+    },
+    "high_temperature_gradient": {
+      "peak_C": 77.1,
+      "ai_risk_at": {
+        "30": 0.0,
+        "60": 0.0,
+        "120": 0.0,
+        "240": 0.0,
+        "300": 0.48,
+        "450": 0.97,
+        "600": 1.0
+      },
+      "true_risk_at": {
+        "30": 0.0,
+        "60": 0.0,
+        "120": 0.0,
+        "240": 0.21,
+        "300": 0.49,
+        "450": 0.95,
+        "600": 1.0
+      },
+      "ai_warning_s": 278,
+      "ai_critical_s": 367
+    },
+    "normal_ideal_zone": {
+      "peak_C": 27.4,
+      "ai_risk_at": {
+        "30": 0.0,
+        "60": 0.0,
+        "120": 0.0,
+        "240": 0.0,
+        "300": 0.0,
+        "450": 0.0,
+        "600": 0.0
+      },
+      "true_risk_at": {
+        "30": 0.0,
+        "60": 0.0,
+        "120": 0.0,
+        "240": 0.0,
+        "300": 0.0,
+        "450": 0.0,
+        "600": 0.0
+      },
+      "ai_warning_s": null,
+      "ai_critical_s": null
+    },
+    "overvoltage_regen": {
+      "peak_C": 30.1,
+      "ai_risk_at": {
+        "30": 0.25,
+        "60": 0.44,
+        "120": 0.46,
+        "240": 0.47,
+        "300": 0.43,
+        "450": 0.35,
+        "600": 0.34
+      },
+      "true_risk_at": {
+        "30": 0.3,
+        "60": 0.33,
+        "120": 0.39,
+        "240": 0.44,
+        "300": 0.46,
+        "450": 0.51,
+        "600": 0.52
+      },
+      "ai_warning_s": 34,
+      "ai_critical_s": null
+    },
+    "throttling_stress_zone": {
+      "peak_C": 49.7,
+      "ai_risk_at": {
+        "30": 0.32,
+        "60": 0.35,
+        "120": 0.38,
+        "240": 0.41,
+        "300": 0.42,
+        "450": 0.46,
+        "600": 0.51
+      },
+      "true_risk_at": {
+        "30": 0.36,
+        "60": 0.37,
+        "120": 0.4,
+        "240": 0.43,
+        "300": 0.45,
+        "450": 0.49,
+        "600": 0.49
+      },
+      "ai_warning_s": 168,
+      "ai_critical_s": null
+    },
+    "undervoltage_discharge": {
+      "peak_C": 34.2,
+      "ai_risk_at": {
+        "30": 0.02,
+        "60": 0.03,
+        "120": 0.04,
+        "240": 0.12,
+        "300": 0.26,
+        "450": 0.24,
+        "600": 0.58
+      },
+      "true_risk_at": {
+        "30": 0.0,
+        "60": 0.0,
+        "120": 0.01,
+        "240": 0.15,
+        "300": 0.24,
+        "450": 0.51,
+        "600": 0.56
+      },
+      "ai_warning_s": 347,
+      "ai_critical_s": null
+    }
+  }
 }

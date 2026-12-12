@@ -39,7 +39,7 @@ This is for the team. It explains what we built, how we got here, what is left, 
 
 **What is new.** When our system is worried, it doesn't only sound an alarm. It **tests the battery**: it switches the load off, then a fan on, and works out *why* the battery is hot. See [section 11](#11-what-is-new-about-our-project).
 
-**Our main result.** In simulated battery faults, the AI typically warned **192 seconds before 60 °C**, when the cell was only at about 35 °C. A fixed heating-rate alarm typically gave 119 seconds.
+**Our main result.** In simulated battery faults, the AI typically warned **232 seconds before 60 °C** (shortest 135 s). On rides that heat up slowly, it warned a median of 48 seconds before the fixed 45 °C limit. It now reacts to all 8 conditions, not only to faults.
 
 ---
 
@@ -196,21 +196,22 @@ If all the temperature sensors come loose, the website says so. It never shows a
 
 ### 4.3 Thermal AI (`model/` trains it, `server/` runs it)
 
-**How it thinks.** Imagine someone who has watched a hundred healthy rides and nothing else. Show them 30 seconds of readings and ask them to redraw it from memory. A normal ride they redraw well. A failing battery they redraw badly, because they have never seen one. **The size of their mistake is our warning signal.**
+**How it thinks.** It reads the last 30 seconds of readings and answers one question: **how close will this battery get to danger in the next 2 minutes?** Danger means overheating (45 °C warning, 60 °C critical) or a cell voltage outside 3.3 to 4.2 V (deep discharge, overcharge).
 
-This is called an *autoencoder*. Its main advantage is that it never needs to see a real fire to learn.
+- **Design:** Bi-LSTM with attention. "Bi" means it reads the 30 seconds forwards and backwards. "Attention" means it decides which seconds matter most. A small layer on top turns that into the risk, 0 to 100%.
+- **Trained on:** 700 simulated rides from MATLAB (`make_risk_data.m`) covering every condition: 15 to 46 °C days, sun-parked packs, worn cells, blocked cooling, long climbs and downhills, 3% to 100% charge, and cell faults that start at a random time. Each ride twice: as MATLAB sends it, and with the real sensors' noise. The answer it learns comes from the simulation itself: the worst temperature and voltage of the next 2 minutes.
+- **Tested on:** 150 more rides it never saw, and the 8 condition rides, which were kept out of training.
+- **Needs:** 30 seconds of readings before its first answer. The meter shows the average of the last 5 seconds, so it moves smoothly.
 
-- **Design:** Bi-LSTM with attention. "Bi" means it reads the 30 seconds forwards and backwards. "Attention" means it decides which seconds matter most.
-- **Trained on:** healthy simulated rides, with sensor noise added to match the real hardware.
-- **Needs:** 30 seconds of readings before its first answer, and 5 seconds of odd readings before it warns.
+**Why we changed it (12 December).** The first version was an *autoencoder* trained on healthy rides only: it warned when readings looked unlike a healthy ride. It caught cell faults well, but a worn pack, a 42 °C day, blocked cooling or a nearly empty battery looked "healthy enough" to it, so the meter stayed green until the fixed 45 °C limit. It also jumped for a few seconds at the start of every ride. The new version learns the risk directly, so the meter moves for all 8 conditions. Train it with `python model/train_risk.py`. The old one is still in `model/train.py`.
 
 **The risk score, 0 to 100%**
 
 | Score | Level | When |
 |---|---|---|
 | Below 40% | Normal | Looks healthy |
-| 40% and up | Warning | The AI sees odd behaviour, **or** 45 °C, **or** heating at 0.10 °C per second |
-| 70% and up | Critical | 60 °C, **or** very odd behaviour above 50 °C, **or** the check-up found a damaged cell |
+| 40% and up | Warning | The AI expects 45 °C or a voltage limit within 2 minutes, **or** 45 °C now, **or** heating at 0.10 °C per second |
+| 70% and up | Critical | 60 °C, **or** the AI expects 60 °C and the cell is above 50 °C, **or** the check-up found a damaged cell |
 
 The AI alone cannot set off the critical alarm. It also needs real heat or a failed check-up, so one strange reading cannot cause panic. The fixed limits still work if the AI misses something.
 
@@ -275,25 +276,43 @@ Built by Vineet Agrawal, with the same purpose. It is published through GitHub a
 
 ## 5. Results
 
-### The AI against simpler alarms
+### The fire-risk AI (retrained 12 December)
 
-Tested on 120 simulated rides it had never seen: 60 healthy and 60 with a fault.
+Tested on 150 simulated rides it had never seen, each as MATLAB sends it and with sensor noise (300 tests). Numbers in `model/test_results.json`.
 
-| | **Our AI** | Alarm at 0.10 °C/s | Alarm at 0.05 °C/s |
+| | Result |
+|---|---|
+| Average difference from the true risk | 4.8 points (out of 100) |
+| Risky rides warned | 145 of 148 |
+| Typical warning before 60 °C | **232 s** (shortest 135 s) |
+| Warned before the fixed 45 °C limit | 57 of 107 rides, typically 48 s earlier |
+| False warnings on calm rides | 17 of 152 |
+
+- **False warnings:** of the calm rides as MATLAB sends them, 9 of 76 got a warning. Six of those came close to the warning line on their own (true risk 18 to 39%). Three had no reason.
+- "Risky" means the simulation reaches 45 °C or a voltage limit. "Calm" means it never does.
+
+**The 8 condition rides** (never trained on):
+
+| Condition | Peak | AI warning | AI critical |
 |---|---|---|---|
-| Faults caught | 60 of 60 | 60 of 60 | 60 of 60 |
-| False alarms | 0 of 60 | 0 of 60 | 0 of 60 |
-| Typical warning before 60 °C | **192 s** | 119 s | 166 s |
-| Shortest warning | **120 s** | 4 s | 112 s |
+| City ride, 27 °C | 27 °C | none | none |
+| Fast cruise, 34 °C | 37 °C | none (rises to 10%) | none |
+| Worn pack, hard climb | 40 °C | none (rises to 34%) | none |
+| Long climb in 42 °C heat | 50 °C | 169 s | none |
+| Sun-parked, worn, blocked | 63 °C | from the start | 423 s |
+| Internal short | 77 °C | 280 s | 423 s |
+| Almost empty, climbing | 34 °C | 349 s | none |
+| Full battery, downhill | 30 °C | 36 s | none |
 
-- **All three catch every fault.** The AI's advantage is time, not accuracy.
-- **The fair comparison is the last column.** A well-tuned simple alarm is only 26 seconds behind. Against our own 0.10 limit, the gap is 73 seconds.
-- In one fault ride, the AI alarmed before the fault had started.
-- Warning times use the 53 fault rides that actually reached 60 °C.
+The first AI (healthy rides only) gave warnings on just the internal short and the sun-parked pack, and on the second only because of the fixed 45 °C limit.
+
+### The first AI against simpler alarms (before retraining)
+
+Tested on 120 simulated rides: 60 healthy and 60 with a fault. It caught all 60 faults with no false alarms, typically 192 s before 60 °C, against 119 s for an alarm at 0.10 °C/s and 166 s at 0.05 °C/s.
 
 ### A weakness we found, and how the check-up fixes it
 
-The 60 healthy rides above are ordinary ones. We then tried 200 *hard* rides with no fault, with worn packs and blocked cooling on steep hills. **The AI warned on 52 of them.**
+This was measured with the first AI. Its 60 healthy test rides were ordinary ones. We then tried 200 *hard* rides with no fault, with worn packs and blocked cooling on steep hills. **The AI warned on 52 of them.**
 
 So we added the check-up, and tested it on 400 simulated rides:
 
@@ -314,12 +333,12 @@ So we added the check-up, and tested it on 400 simulated rides:
 | Time | Temperature | What happens |
 |---|---|---|
 | 240 s | 32 °C | The fault begins |
-| **272 s** | **33 °C** | **The AI warns** |
+| **280 s** | **33 °C** | **The AI warns** |
 | 330 s | 37 °C | The 0.10 °C/s alarm fires |
 | 392 s | 45 °C | The 45 °C warning fires |
 | 486 s | 60 °C | A normal fixed alarm would only fire now |
 
-The AI warns **214 seconds before 60 °C**. Our fixed 0.10 °C/s alarm gives 156 seconds.
+The AI warns **206 seconds before 60 °C**. Our fixed 0.10 °C/s alarm gives 156 seconds. It goes critical at 423 s (50 °C).
 
 ### Path tracker
 
@@ -327,7 +346,7 @@ In simulated tests at 50 km/h, the 10-second prediction was about 6 m off on str
 
 ### The full chain
 
-A fake ESP32 (a program that behaves like the real one) sent the internal-short ride through the bridge, server and website. The website showed "Live", and the AI warned at 33 °C. The check-up then started by itself, found the damaged cell, and the alarm went critical at 37 °C instead of 60 °C.
+These chain tests were run with the first AI. A fake ESP32 (a program that behaves like the real one) sent the internal-short ride through the bridge, server and website. The website showed "Live", and the AI warned at 33 °C. The check-up then started by itself, found the damaged cell, and the alarm went critical at 37 °C instead of 60 °C.
 
 We then ran hardware (still the fake ESP32) and MATLAB at the same time. The website switched between them without mixing them up:
 
@@ -416,11 +435,11 @@ Steps for 1 and 3 are in [hardware/CHECKUP.md](hardware/CHECKUP.md), and for 2 i
 |---|---|---|
 | 1 | Click **Hardware** at the top | "This is our real battery, live." |
 | 2 | Touch a temperature sensor for 20 s | "It's under 35 °C, but the AI already noticed it heating too fast." |
-| 3 | Click **MATLAB**, then press Enter in MATLAB | "We can't burn a real battery, so this is our Simulink model failing, live. Same server, same AI." It warns after about 47 s. |
+| 3 | Click **MATLAB**, then press Enter in MATLAB | "We can't burn a real battery, so this is our Simulink model failing, live. Same server, same AI." It warns after about 55 s. |
 | 4 | Click **Saved rides** | "Now the new part: how we find out why a battery is hot." |
 | 5 | Scroll down and click **Cell fault**. Wait 10 s. | "The AI is worried, but the battery is at only 33 °C. So is it really broken? Let's ask it." |
 | 6 | The check-up runs, then the red alert at about 22 s | "We switched the load off and it kept heating. A healthy battery can't do that. One cell is damaged." |
-| 7 | Close the alert and click **Hard riding**. Wait 30 s. | "This one is hotter, 41 °C, but it cools down. It's fine. A normal temperature alarm gets these two backwards." |
+| 7 | Close the alert and click **Hard riding**. Wait 30 s. | "This one is hotter, 41 °C. Our AI keeps it below warning, and the check-up (started by hand here) confirms it cools down: just hard riding. A normal temperature alarm gets these two backwards." |
 | 8 | Show the check-up rig, if it is built | "And here is the same test on our hardware." |
 | 9 | Click **MATLAB**, then Trip > pick From and To > **Start ride** | "MATLAB is the scooter now. It rides this real road, with these hills, 20× faster, and the battery is live from Simulink. Our second AI cleans the GPS and predicts the next 10 seconds." |
 
@@ -533,7 +552,7 @@ Not yet. It is a proof of concept. A real one needs more sensors, proper insulat
 
 Doctors don't decide from a thermometer alone. They run a test. Our system does the same with a battery, using two relays and a fan.
 
-The surprising part: when the AI warns, **the damaged battery in our demo is at 33 °C and the healthy one is at 41 °C.** A temperature alarm would pick the wrong one. The chart is `figures/4_checkup.png`.
+The surprising part: **the damaged battery in our demo is at 33 °C when the AI warns, and the healthy one is at 41 °C.** A temperature alarm would pick the wrong one. The chart is `figures/4_checkup.png`.
 
 ### What others have done
 

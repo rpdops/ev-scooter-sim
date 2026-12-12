@@ -51,7 +51,7 @@ Hardware and MATLAB both go through the server and the same AI. They can run at 
 **MATLAB.** In MATLAB, from the `matlab` folder:
 
     stream_to_website                 % a menu of the 8 conditions: type 1-8
-    stream_to_website('short', 225)   % a cell fails: the AI warns 47 seconds in
+    stream_to_website('short', 225)   % a cell fails: the AI warns about 55 seconds in
     ride_from_website                 % MATLAB becomes the scooter for the Trip page
 
 Both ask for the server key. It is `INGEST_KEY`, on the Environment page of the Render service. On a Mac, type `python3` instead of `python`.
@@ -106,16 +106,15 @@ The CSVs show 4 of the 224 cells, to match the 4S1P bench pack. `current_A` is f
 
 ## The AI models
 
-**Thermal model (Bi-LSTM with attention).** It learns what a healthy battery looks like from 150 simulated rides. It then rebuilds the last 30 seconds of readings, and when it rebuilds them badly, something is wrong. On 120 simulated rides it had not seen (60 with a fault, of which 53 reached 60 °C):
+**Fire-risk model (Bi-LSTM with attention).** It reads the last 30 seconds and gives the risk, 0 to 100%, of overheating or a cell voltage limit in the next 2 minutes. It learned from 700 MATLAB rides covering every condition (hot days, worn packs, blocked cooling, climbs, downhills, empty and full packs, cell faults). On 150 rides it had not seen:
 
-| | AI | Rule: 0.10 °C/s | Rule: 0.05 °C/s |
-|---|---|---|---|
-| Faults caught | 60 of 60 | 60 of 60 | 60 of 60 |
-| False alarms | 0 of 60 | 0 of 60 | 0 of 60 |
-| Median warning before 60 °C | 192 s | 119 s | 166 s |
-| Shortest warning | 120 s | 4 s | 112 s |
+| | Result |
+|---|---|
+| Risky rides warned | 145 of 148 |
+| Median warning before 60 °C | 232 s (shortest 135 s) |
+| False warnings on calm rides | 17 of 152 |
 
-In one fault ride the AI alarmed before the fault began. To retrain: run `make_training_data` in MATLAB, then `python model/train.py 60`.
+To retrain: run `make_risk_data` in MATLAB, then `python model/train_risk.py` (about 2 minutes), then `python model/score_rides.py` for the website's saved rides. The first version, trained on healthy rides only, is still in `model/train.py`. It stayed green on most of the 8 conditions.
 
 **Path tracker (GRU).** It takes 20 GPS positions, cleans up the last one and predicts the next 10 seconds. It runs in the browser, under Trip > Start ride, on the simulated scooter's position with phone-like GPS wobble added. No real location is used.
 

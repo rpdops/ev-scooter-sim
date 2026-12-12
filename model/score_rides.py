@@ -17,6 +17,12 @@ CLI = ROOT / "hardware" / "test" / "checkup_cli"
 subprocess.run(["c++", "-std=c++17", "-o", CLI, CLI.with_suffix(".cpp")], check=True)
 
 
+# The second the rider stops and the check-up starts, as built in matlab/make_checkup_rides.m.
+# On the hard-riding ride the retrained AI does not warn at all, so there the rider
+# starts the check-up by hand (the ESP32's button) because the pack is 41 C.
+STOPS = {"fault": 272, "hard": 33, "blocked": 78}
+
+
 def run_checkup(ride, start):
     """Runs the ESP32's own check-up code on a ride, starting at the AI's warning."""
     lines = "".join(f"{c} {a} {i} {int(k == start)}\n" for k, (c, a, i) in enumerate(zip(ride["temp"], ride["ambient"], ride["amps"])))
@@ -31,8 +37,8 @@ def run_checkup(ride, start):
 for file in sorted((ROOT / "web" / "public" / "rides").glob("*.json")):
     ride, ai = json.loads(file.read_text()), ThermalAI()
     ride["risk"] = [round(ai.score({k: ride[v][i] for k, v in KEYS.items()})[0], 3) for i in range(len(ride["t"]))]
-    if file.stem in ("fault", "hard", "blocked"):
-        start = next(i for i, r in enumerate(ride["risk"]) if r >= .4)
+    if file.stem in STOPS:
+        start = STOPS[file.stem]
         ride["check"] = run_checkup(ride, start)
         ride["risk"] = [round(after_checkup(r, t, d, c and c[4]), 3) for r, t, d, c in zip(ride["risk"], ride["temp"], ride["rate"], ride["check"])]
         end = next(i for i, c in enumerate(ride["check"]) if c and c[0] == "done")
