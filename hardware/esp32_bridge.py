@@ -82,6 +82,22 @@ class BringUp:
     def reset(self):
         self.last = {name: deque(maxlen=5) for name in ("volts", "amps", "cell", "air")}
         self.past = deque(maxlen=11)
+        self.soc = None
+
+    def resting_charge(self, volts, amps):
+        """Charge from voltage, but only while almost no current flows.
+
+        Under load the voltage sags, and it springs back when the load stops, so a
+        reading taken then would make the charge jump down and up again."""
+        if volts < 5:
+            return 0.0
+        if self.soc is None:
+            self.soc = self.charge(volts)
+        elif abs(amps) < 0.5:
+            # The ESP32 reads voltage with about 0.4 V of drift. Nothing on the rig charges
+            # the pack, so let the charge fall freely but climb only 1% a minute.
+            self.soc = min(self.charge(volts), self.soc + 1 / 60)
+        return self.soc
 
     def smooth(self, name, value):
         self.last[name].append(value)
@@ -118,7 +134,7 @@ class BringUp:
         (t0, c0), full = self.past[0], len(self.past) == 11
         rate = (cell - c0) / (second - t0) if full else 0.0
         return dict(zip(COLUMNS, [int(second), volts, amps, volts * amps, cell, air, rate, amps ** 2 * 0.32,
-                                  self.charge(volts) if volts >= 5 else 0.0, 0.0, 0]))
+                                  self.resting_charge(volts, amps), 0.0, 0]))
 
 
 def find_port():
@@ -168,6 +184,7 @@ def run(port, args, log, writer):
     last_toggle = last_check = last_problem = 0.0
     check, check_at = None, 0.0
     bring_up = BringUp()
+    backwards_since = None
     with serial.Serial(port, 115200, timeout=2) as usb:
         print(f"Reading {port}, sending to {args.server}. Ctrl+C stops.")
         while True:
@@ -195,11 +212,28 @@ def run(port, args, log, writer):
                 print(f"!! Temperature sensor {line.strip()[7:]} is not answering. Using the others.")
             if row is None:
                 continue
+            if args.no_current:
+                # Nothing is wired through the current sensor, so its reading is only the
+                # sensor's own drift (it moves when the relays pull the USB power down).
+                row["current_A"] = row["power_W"] = row["heat_generation_W"] = 0.0
+            elif args.flip_current:
+                row["current_A"], row["power_W"] = -row["current_A"], -row["power_W"]
+            # Nothing on the rig charges the pack, so a steady negative current means the
+            # current sensor's two thick wires are the wrong way round.
+            if row["current_A"] < -2:
+                backwards_since = backwards_since or time.time()
+                if time.time() - backwards_since > 10:
+                    print("!! The current reads below -2 A for 10 s. If nothing is wired to the current sensor's"
+                          " IP+ and IP-, restart with --no-current. If it is, swap them or use --flip-current.")
+                    backwards_since = time.time() + 50  # say it once a minute
+            else:
+                backwards_since = None
             writer.writerow([datetime.now().isoformat(timespec="seconds")] + [row[c] for c in COLUMNS])
             log.flush()
             if usb.in_waiting > 150:
                 continue  # behind: skip to the newest reading
-            text = f"{row['cell_temperature_C']:5.1f} C  dT/dt {row['temperature_gradient_C']:+.3f}  {row['voltage_V']:5.2f} V"
+            text = (f"{row['cell_temperature_C']:5.1f} C  dT/dt {row['temperature_gradient_C']:+.3f}"
+                    f"  {row['voltage_V']:5.2f} V  {row['current_A']:+5.1f} A")
             if row["voltage_V"] < 5:
                 text += "  (no battery voltage)"
             try:
@@ -221,6 +255,10 @@ def main():
     ap.add_argument("--server", default="http://127.0.0.1:8000")
     ap.add_argument("--port", help="for example COM20 or /dev/cu.usbserial-0001")
     ap.add_argument("--online", action="store_true", help=f"send to the website, through {ONLINE}")
+    ap.add_argument("--flip-current", action="store_true",
+                    help="the current sensor is wired the wrong way round: turn its readings over")
+    ap.add_argument("--no-current", action="store_true",
+                    help="nothing is wired through the current sensor: send 0 A instead of its drift")
     ap.add_argument("--key", help="the server's key. Better: leave this out and type it when asked")
     args = ap.parse_args()
     if args.online:
