@@ -20,7 +20,6 @@ export function Trip({ latest, battery, fahrenheit }: Props) {
   const [passenger, setPassenger] = useState(false)
   const [city, setCity] = useState(true)
   const [manualKm, setManualKm] = useState(25)
-  const [manualCharge, setManualCharge] = useState(80)
   const [track, setTrack] = useState<'phone' | 'demo' | null>(null)
   const path = road.data?.path ?? null
   const route = useRoute(track, path ? { path, kmh: speed } : null)
@@ -37,7 +36,7 @@ export function Trip({ latest, battery, fahrenheit }: Props) {
   }, [from, to])
 
   const soc = battery ? latest?.soc ?? null : null
-  const charge = soc ?? manualCharge
+  const charge = soc ?? 0
   const d = road.data
   const trip = { km: d?.km ?? manualKm, ascent: d?.ascent ?? 0, descent: d?.descent ?? 0, speed, passenger, city }
   const plan = planRoad(trip, charge)
@@ -52,10 +51,10 @@ export function Trip({ latest, battery, fahrenheit }: Props) {
   const arrived = left !== null && left.km < 0.05
 
   const verdict = now ?? plan
-  const tone = arrived ? 'normal' : verdict.arriveSoc < 0 ? 'critical' : verdict.arriveSoc < RESERVE ? 'warning' : 'normal'
+  const tone = soc === null ? 'off' : arrived ? 'normal' : verdict.arriveSoc < 0 ? 'critical' : verdict.arriveSoc < RESERVE ? 'warning' : 'normal'
   const kmToGo = now && left ? left.km : trip.km
-  const title = arrived ? 'You have arrived' : tone === 'critical' ? 'Not enough charge' : tone === 'warning' ? 'You will only just make it' : 'Yes, you will make it'
-  const line = arrived ? `With ${Math.round(charge)}% left`
+  const title = soc === null ? 'Waiting for the battery' : arrived ? 'You have arrived' : tone === 'critical' ? 'Not enough charge' : tone === 'warning' ? 'You will only just make it' : 'Yes, you will make it'
+  const line = soc === null ? 'Choose Hardware, MATLAB or Saved rides at the top. The charge comes from there.' : arrived ? `With ${Math.round(charge)}% left`
     : verdict.arriveSoc < 0 ? `You would stop about ${Math.max(1, Math.round(kmToGo - verdict.range))} km short. Charge to ${Math.min(100, Math.ceil(verdict.needed))}% first.`
     : `You arrive with about ${Math.round(verdict.arriveSoc)}% left`
 
@@ -72,7 +71,7 @@ export function Trip({ latest, battery, fahrenheit }: Props) {
         <div className="trip-panel">
           <section className={`card status verdict ${tone}`} aria-live="polite">
             <div><h2>{title}</h2><p>{line}</p></div>
-            <div className="big">{arrived ? Math.round(charge) : Math.max(0, Math.round(verdict.arriveSoc))}<small>% on arrival</small></div>
+            {soc !== null && <div className="big">{arrived ? Math.round(charge) : Math.max(0, Math.round(verdict.arriveSoc))}<small>% on arrival</small></div>}
           </section>
 
           <section className="card places">
@@ -92,14 +91,14 @@ export function Trip({ latest, battery, fahrenheit }: Props) {
           <section className="card riding">
             <h2>How you will ride</h2>
             <Slider label="Riding speed" value={speed} set={setSpeed} min={20} max={80} step={5} text={`${speed} km/h`} />
-            <p className={`hint ${fastest === null ? 'bad' : ''}`}>{fastest === null ? `Even at 20 km/h this needs more charge.` : fastest < speed ? `Slow to ${fastest} km/h to arrive with ${RESERVE}% left.` : fastest === 80 ? `Even at 80 km/h you keep ${RESERVE}% or more.` : `Up to ${fastest} km/h still leaves ${RESERVE}%.`}</p>
+            {soc !== null && <p className={`hint ${fastest === null ? 'bad' : ''}`}>{fastest === null ? `Even at 20 km/h this needs more charge.` : fastest < speed ? `Slow to ${fastest} km/h to arrive with ${RESERVE}% left.` : fastest === 80 ? `Even at 80 km/h you keep ${RESERVE}% or more.` : `Up to ${fastest} km/h still leaves ${RESERVE}%.`}</p>}
             <div className="pair">
               <div><h3>Road</h3><Choice label="Road" options={[[true, 'City'], [false, 'Open road']]} value={city} onChange={setCity} /></div>
               <div><h3>Riders</h3><Choice label="Riders" options={[[false, 'Just me'], [true, 'With passenger']]} value={passenger} onChange={setPassenger} /></div>
             </div>
-            {soc !== null
-              ? <p className="charge-live"><span>Battery charge</span><strong>{Math.round(soc)}%</strong><small><i />{battery}</small></p>
-              : <Slider label="Battery charge" value={manualCharge} set={setManualCharge} min={5} max={100} step={5} text={`${manualCharge}%`} />}
+            <p className="charge-live"><span>Battery charge</span>{soc !== null
+              ? <><strong>{Math.round(soc)}%</strong><small><i />{battery}</small></>
+              : <small className="none">Not connected</small>}</p>
           </section>
 
           <section className="card track">
@@ -133,7 +132,7 @@ export function Trip({ latest, battery, fahrenheit }: Props) {
           </ul>
         </section>
       </div>
-      <p className="note">The two places go to free OpenStreetMap services to find the road and the hills. Your live position stays on this phone. The estimate is for a full-size 3.98 kWh scooter battery, using the same constants as our MATLAB model{soc !== null ? `, and the charge comes live from ${battery}` : ''}.</p>
+      <p className="note">The two places go to free OpenStreetMap services to find the road and the hills. Your live position stays on this phone. The estimate is for a full-size 3.98 kWh scooter battery, using the same constants as our MATLAB model. The charge is the one on Home.</p>
     </div>
   )
 }
@@ -158,17 +157,20 @@ function PlaceField({ label, value, onPick, near, mine = false }: { label: strin
   const [msg, setMsg] = useState('')
   const id = useRef(`place-${label.toLowerCase()}`).current
 
+  const busy = useRef<AbortController | null>(null)
   useEffect(() => { setText(value?.name ?? '') }, [value])
-  useEffect(() => {
-    if (text.trim().length < 3 || text === value?.name) return setFound([])
-    const stop = new AbortController()
-    const wait = setTimeout(() => {
-      searchPlaces(text.trim(), near, stop.signal)
-        .then((p) => { setFound(p); setMsg(p.length ? '' : 'No place with that name') })
-        .catch(() => { if (!stop.signal.aborted) setMsg('Search is not answering. Check the internet.') })
-    }, 350)
-    return () => { clearTimeout(wait); stop.abort() }
-  }, [text])   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => busy.current?.abort(), [])
+
+  const search = () => {
+    const q = text.trim()
+    if (q.length < 3 || q === value?.name) return
+    busy.current?.abort()
+    const stop = (busy.current = new AbortController())
+    setMsg('Searching'); setFound([])
+    searchPlaces(q, near, stop.signal)
+      .then((p) => { setFound(p); setOpen(true); setMsg(p.length ? '' : 'Nothing found. Try a shorter name, or add the city.') })
+      .catch((e) => { if (!stop.signal.aborted) setMsg('No search service answered. Check the internet and try again.') })
+  }
 
   const pick = (p: Place) => { onPick(p); setOpen(false); setFound([]); setMsg('') }
   const locate = () => {
@@ -184,11 +186,12 @@ function PlaceField({ label, value, onPick, near, mine = false }: { label: strin
     <div className="place">
       <label htmlFor={id}>{label}</label>
       <div className="field">
-        <input id={id} type="search" autoComplete="off" placeholder={label === 'From' ? 'Start, e.g. IIIT Naya Raipur' : 'Destination'} value={text}
+        <input id={id} type="search" autoComplete="off" placeholder={label === 'From' ? 'Start, then press Enter' : 'Destination, then press Enter'} value={text}
           role="combobox" aria-expanded={open && found.length > 0} aria-controls={`${id}-list`}
-          onChange={(e) => { setText(e.target.value); setOpen(true); if (!e.target.value) onPick(null) }}
+          onChange={(e) => { setText(e.target.value); setFound([]); if (!e.target.value) onPick(null) }}
           onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)}
-          onKeyDown={(e) => { if (e.key === 'Enter' && found[0]) pick(found[0]); if (e.key === 'Escape') setOpen(false) }} />
+          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); search() } if (e.key === 'Escape') setOpen(false) }} />
+        <button className="secondary" type="button" onClick={search} aria-label={`Search ${label}`}><Icon name="search" size={18} /></button>
         {mine && <button className="secondary" type="button" onClick={locate} aria-label="Use my location"><Icon name="target" size={18} /></button>}
       </div>
       {open && found.length > 0 && (

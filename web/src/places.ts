@@ -1,5 +1,5 @@
 // Real places and roads, from free OpenStreetMap services that work straight from the browser:
-//   Photon (komoot)   place search
+//   Nominatim, then Photon, then Open-Meteo   place search
 //   OSRM              the road route between two places
 //   Open-Meteo        ground height along the route, for the hills
 // Only the two places are sent, never the battery data.
@@ -10,17 +10,63 @@ export type RoadRoute = { km: number; path: LatLng[]; ascent: number; descent: n
 
 const NAYA_RAIPUR: LatLng = [21.16, 81.79]   // search is biased here when nothing else is chosen
 
+/** Tries each free search in turn, 7 s each, and keeps the first that finds something.
+ *  Free servers sometimes refuse or stall a website, so one is not enough. */
 export async function searchPlaces(text: string, near: LatLng | null, signal: AbortSignal): Promise<Place[]> {
-  const [lat, lon] = near ?? NAYA_RAIPUR
-  const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(text)}&limit=6&lang=en&lat=${lat}&lon=${lon}`
-  const r = await fetch(url, { signal })
-  if (!r.ok) throw new Error('search')
+  const at = near ?? NAYA_RAIPUR
+  let why = 'no answer'
+  for (const find of [nominatim, photon, openMeteo]) {
+    if (signal.aborted) break
+    const stop = new AbortController()
+    const quit = () => stop.abort()
+    signal.addEventListener('abort', quit)
+    const timer = setTimeout(quit, 7000)
+    try {
+      const found = await find(text, at, stop.signal)
+      if (found.length) return found
+      why = 'nothing found'
+    } catch (e) {
+      if (signal.aborted) throw e
+    } finally {
+      clearTimeout(timer); signal.removeEventListener('abort', quit)
+    }
+  }
+  if (why === 'nothing found') return []
+  throw new Error(why)
+}
+
+const tidy = (name: string, parts: (string | undefined)[]) =>
+  parts.filter((s, i, all): s is string => !!s && s !== name && all.indexOf(s) === i).join(', ')
+
+/** OpenStreetMap's own search. Its rules: no search-as-you-type, at most one search a second. */
+async function nominatim(text: string, [lat, lon]: LatLng, signal: AbortSignal): Promise<Place[]> {
+  const box = [lon - 1, lat + 1, lon + 1, lat - 1].map((v) => v.toFixed(3)).join(',')   // prefer places within about 100 km
+  const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=6&accept-language=en&viewbox=${box}&q=${encodeURIComponent(text)}`, { signal })
+  if (!r.ok) throw new Error(`${r.status}`)
+  const j = await r.json() as { lat: string; lon: string; name?: string; display_name: string; address?: Record<string, string> }[]
+  return j.map((p) => {
+    const a = p.address ?? {}
+    const name = p.name || p.display_name.split(',')[0]
+    return { name, detail: tidy(name, [a.suburb, a.city ?? a.town ?? a.village ?? a.county, a.state]), at: [+p.lat, +p.lon] }
+  })
+}
+
+async function photon(text: string, [lat, lon]: LatLng, signal: AbortSignal): Promise<Place[]> {
+  const r = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(text)}&limit=6&lang=en&lat=${lat}&lon=${lon}`, { signal })
+  if (!r.ok) throw new Error(`${r.status}`)
   const j = await r.json() as { features: { geometry: { coordinates: [number, number] }; properties: Record<string, string> }[] }
-  return j.features.map(({ geometry, properties: p }) => ({
-    name: p.name ?? p.street ?? 'Unnamed place',
-    detail: [p.city ?? p.county, p.state, p.country].filter((s, i, all) => s && s !== p.name && all.indexOf(s) === i).join(', '),
-    at: [geometry.coordinates[1], geometry.coordinates[0]],
-  }))
+  return j.features.map(({ geometry: g, properties: p }) => {
+    const name = p.name ?? p.street ?? 'Unnamed place'
+    return { name, detail: tidy(name, [p.city ?? p.county, p.state, p.country]), at: [g.coordinates[1], g.coordinates[0]] }
+  })
+}
+
+/** Towns and cities only, but very dependable. */
+async function openMeteo(text: string, _near: LatLng, signal: AbortSignal): Promise<Place[]> {
+  const r = await fetch(`https://geocoding-api.open-meteo.com/v1/search?count=6&language=en&name=${encodeURIComponent(text)}`, { signal })
+  if (!r.ok) throw new Error(`${r.status}`)
+  const j = await r.json() as { results?: { name: string; latitude: number; longitude: number; admin1?: string; admin2?: string; country?: string }[] }
+  return (j.results ?? []).map((p) => ({ name: p.name, detail: tidy(p.name, [p.admin2, p.admin1, p.country]), at: [p.latitude, p.longitude] }))
 }
 
 export async function roadRoute(from: LatLng, to: LatLng, signal: AbortSignal): Promise<RoadRoute> {
