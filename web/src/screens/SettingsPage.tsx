@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { isBlocked, serverUrl, type Settings } from '../settings'
+import { NAMES } from '../telemetry'
 import { Choice, Toggle } from '../ui'
 
 export function SettingsPage({ settings, update }: { settings: Settings; update: (c: Partial<Settings>) => void }) {
@@ -18,7 +19,7 @@ export function SettingsPage({ settings, update }: { settings: Settings; update:
       if (!res.ok) throw new Error()
       const j = await res.json()
       update({ server: a, source: settings.source === 'sim' ? 'live' : settings.source })
-      setResult({ ok: true, text: Object.keys(j).length ? 'Connected.' : 'Connected. Waiting for the hardware to send a reading.' })
+      setResult({ ok: true, text: Object.keys(j).length ? 'Connected.' : `Connected. Waiting for the ${NAMES.hardware} to send a reading.` })
     } catch { setResult({ ok: false, text: 'Could not reach that server. Is it running?' }) }
     setBusy(false)
   }

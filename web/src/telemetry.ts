@@ -4,6 +4,9 @@ import { isBlocked, serverUrl, type Settings } from './settings'
 export type Level = 'normal' | 'warning' | 'critical'
 export type Reason = 'ok' | 'ai' | 'fast' | 'hot' | 'critical' | 'risk' | 'checking' | 'fault' | 'hard' | 'blocked'
 
+/** What each live source is called on the page. The scooter is our MATLAB model, laid out like an Ola S1 Pro. */
+export const NAMES = { hardware: '4S pack', scooter: 'Ola S1 Pro', model: 'Ola S1 Pro model' } as const
+
 /** Same limits as the MATLAB model and the server. */
 export const LIMITS = { warm: 45, critical: 60, rate: 0.1 }
 
@@ -159,7 +162,7 @@ export function useTelemetry(settings: Settings) {
   useEffect(() => {
     if (source === 'sim') return
     const channel = source === 'matlab' ? 'matlab' : 'hardware'
-    const silent = source === 'matlab' ? 'MATLAB is not streaming. Run stream_to_website or ride_from_website in MATLAB.' : 'The server is on, but the hardware is not sending readings.'
+    const silent = source === 'matlab' ? `The ${NAMES.model} is not running. In MATLAB, run stream_to_website or ride_from_website.` : `The server is on, but the ${NAMES.hardware} is not sending readings.`
     reset()
     setLink('connecting')
     if (!server) { setLink('offline'); setProblem('Add the server address in Settings.'); return }

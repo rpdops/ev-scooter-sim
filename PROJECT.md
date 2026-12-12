@@ -262,8 +262,8 @@ The switch at the top chooses where the readings come from:
 
 | Choice | What it shows |
 |---|---|
-| **Hardware** | The real battery, through the ESP32 |
-| **MATLAB** | The Simulink model, running now |
+| **4S pack** | Our real 4-cell battery on the bench, through the ESP32 |
+| **Ola S1 Pro** | Our MATLAB Simulink model of the scooter, running now |
 | **Saved rides** | Simulated rides stored in the website. Needs no server. |
 
 A green dot means readings are coming in right now.
@@ -433,15 +433,15 @@ Steps for 1 and 3 are in [hardware/CHECKUP.md](hardware/CHECKUP.md), and for 2 i
 
 | Step | Do this | Say this |
 |---|---|---|
-| 1 | Click **Hardware** at the top | "This is our real battery, live." |
+| 1 | Click **4S pack** at the top | "This is our real battery, live." |
 | 2 | Touch a temperature sensor for 20 s | "It's under 35 °C, but the AI already noticed it heating too fast." |
-| 3 | Click **MATLAB**, then press Enter in MATLAB | "We can't burn a real battery, so this is our Simulink model failing, live. Same server, same AI." It warns after about 55 s. |
+| 3 | Click **Ola S1 Pro**, then press Enter in MATLAB | "We can't burn a real battery, so this is our Simulink model failing, live. Same server, same AI." It warns after about 55 s. |
 | 4 | Click **Saved rides** | "Now the new part: how we find out why a battery is hot." |
 | 5 | Scroll down and click **Cell fault**. Wait 10 s. | "The AI is worried, but the battery is at only 33 °C. So is it really broken? Let's ask it." |
 | 6 | The check-up runs, then the red alert at about 22 s | "We switched the load off and it kept heating. A healthy battery can't do that. One cell is damaged." |
 | 7 | Close the alert and click **Hard riding**. Wait 30 s. | "This one is hotter, 41 °C. Our AI keeps it below warning, and the check-up (started by hand here) confirms it cools down: just hard riding. A normal temperature alarm gets these two backwards." |
 | 8 | Show the check-up rig, if it is built | "And here is the same test on our hardware." |
-| 9 | Click **MATLAB**, then Trip > pick From and To > **Start ride** | "MATLAB is the scooter now. It rides this real road, with these hills, 20× faster, and the battery is live from Simulink. Our second AI cleans the GPS and predicts the next 10 seconds." |
+| 9 | Click **Ola S1 Pro**, then Trip > pick From and To > **Start ride** | "MATLAB is the scooter now. It rides this real road, with these hills, 20× faster, and the battery is live from Simulink. Our second AI cleans the GPS and predicts the next 10 seconds." |
 
 The saved rides play at 5× speed, so say that too.
 
@@ -503,7 +503,7 @@ As extra heat in one cell that ramps up, with different strengths and start time
 No. It uses physics: rolling, air drag, hills, stop-and-go, and lights. Training an AI needs real ride data, which we don't have yet.
 
 **Is this screen real or simulated?**
-The switch at the top says which. **Hardware** is the real battery. **MATLAB** and **Saved rides** are simulated. All three use the same AI.
+The switch at the top says which. **4S pack** is the real battery. **Ola S1 Pro** (our MATLAB model) and **Saved rides** are simulated. All three use the same AI.
 
 **Can this go on a real scooter?**
 Not yet. It is a proof of concept. A real one needs more sensors, proper insulation, a board that runs without a laptop, and safety testing.
@@ -516,6 +516,7 @@ Not yet. It is a proof of concept. A real one needs more sensors, proper insulat
 - **"100% accurate."** It caught 60 of 60 *simulated* faults.
 - **"The AI is tested on our battery."** The sensors read it correctly, but the AI has not run on it yet. *(Update this once it has.)*
 - **"AI range prediction."** Range is physics.
+- **"These are readings from an Ola S1 Pro."** The switch says Ola S1 Pro, but it is our MATLAB model: only the pack layout comes from a published teardown. We have no link with Ola.
 - **"No false alarms ever."** None in 60 ordinary rides, but the AI warned on 52 of 200 hard rides that had no fault. The check-up cleared all 52.
 - **"Nobody has ever done this."** Say "we did not find it in our search".
 

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import rides from './rides.json'
-import { COPY, formatLeft, useSenders, useTelemetry, type AlertEvent } from './telemetry'
+import { COPY, NAMES, formatLeft, useSenders, useTelemetry, type AlertEvent } from './telemetry'
 import { showTemp, useSettings, type Source } from './settings'
 import { Brand, Choice, Icon } from './ui'
 import { Home } from './screens/Home'
@@ -23,7 +23,7 @@ export default function App() {
 
   const ride = rides.find((r) => r.id === playing.id)?.name
   const matlab = settings.source === 'matlab' && link === 'live'
-  const badge = matlab ? 'MATLAB live' : link === 'live' ? 'Hardware live' : link === 'sim' ? 'Simulated' : link === 'offline' ? 'Offline' : 'Connecting'
+  const badge = matlab ? `${NAMES.model} live` : link === 'live' ? `${NAMES.hardware} live` : link === 'sim' ? 'Simulated' : link === 'offline' ? 'Offline' : 'Connecting'
 
   return (
     <div className="shell">
@@ -40,11 +40,11 @@ export default function App() {
             {matlab && latest?.ride && <small>{latest.ride}</small>}
             {link === 'sim' && <small>{ride}{playing.speed > 1 ? `, ${playing.speed}× speed` : ''}</small>}</div>
           <div className="sources"><Choice<Source> label="Where the battery data comes from" value={settings.source} onChange={(source) => update({ source })}
-            options={[['live', 'Hardware', senders.hardware], ['matlab', 'MATLAB', senders.matlab], ['sim', 'Saved rides']]} /></div>
+            options={[['live', NAMES.hardware, senders.hardware], ['matlab', NAMES.scooter, senders.matlab], ['sim', 'Saved rides']]} /></div>
         </header>
         {screen === 'home' && <Home tele={tele} settings={settings} onSimulate={() => update({ source: 'sim' })} />}
         <div className="keep" hidden={screen !== 'trip'}><Trip latest={latest} source={settings.source} server={settings.server} savedRide={playing.id} play={tele.play} onSource={(source) => update({ source })}
-          battery={matlab ? 'MATLAB live' : link === 'live' ? 'Hardware live' : link === 'sim' ? 'a saved ride' : null} fahrenheit={settings.fahrenheit} /></div>
+          battery={matlab ? `${NAMES.model} live` : link === 'live' ? `${NAMES.hardware} live` : link === 'sim' ? 'a saved ride' : null} fahrenheit={settings.fahrenheit} /></div>
         {screen === 'history' && <History tele={tele} settings={settings} onPlay={(id) => { update({ source: 'sim' }); tele.play(id, 5); setScreen('home') }} />}
         {screen === 'settings' && <SettingsPage settings={settings} update={update} />}
       </main>

@@ -37,18 +37,18 @@ The switch at the top of the website has three choices. A green dot means readin
 
 | Choice | Where the readings come from |
 |---|---|
-| **Hardware** | The real battery, through the ESP32 |
-| **MATLAB** | The Simulink model, running now |
+| **4S pack** | Our real 4-cell battery on the bench, through the ESP32 |
+| **Ola S1 Pro** | Our MATLAB Simulink model of the scooter, running now. The pack is laid out like an Ola S1 Pro; weight, drag and cooling are our estimates. |
 | **Saved rides** | Stored in the website. Needs no server. |
 
 Hardware and MATLAB both go through the server and the same AI. They can run at the same time, on different laptops.
 
-**Hardware.** Plug in the ESP32, close the Arduino Serial Monitor, then:
+**4S pack.** Plug in the ESP32, close the Arduino Serial Monitor, then:
 
     python -m pip install pyserial
     python hardware/esp32_bridge.py --online
 
-**MATLAB.** In MATLAB, from the `matlab` folder:
+**Ola S1 Pro (MATLAB).** In MATLAB, from the `matlab` folder:
 
     stream_to_website                 % a menu of the 8 conditions: type 1-8
     stream_to_website('short', 225)   % a cell fails: the AI warns about 55 seconds in

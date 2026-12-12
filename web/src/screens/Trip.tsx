@@ -2,7 +2,7 @@ import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
 import { fastestSpeed, planRoad, RESERVE } from '../range'
 import { roadRoute, searchPlaces, type Place, type RoadRoute } from '../places'
 import { useRoute, type Drive, type LatLng } from '../useRoute'
-import { COPY, type Sample } from '../telemetry'
+import { COPY, NAMES, type Sample } from '../telemetry'
 import { serverUrl, showTemp, type Source } from '../settings'
 import { Choice, Icon } from '../ui'
 
@@ -91,7 +91,7 @@ export function Trip({ latest, source, battery, fahrenheit, server, savedRide, p
         if (t.status === 'done') return { ...r, state: 'done', endKm: d!.km, endSec: lastSec.current }
         if (t.status === 'empty') return { ...r, state: 'empty', endKm: (l?.trip === r.id && l.km !== null ? l.km / d!.km : lastShare.current) * d!.km, endSec: lastSec.current }
         if (t.status === 'riding') return { ...r, state: 'riding', msg: '' }
-        return Date.now() - r.began > 12_000 ? { ...r, msg: 'MATLAB has not picked up the trip yet. In MATLAB, run ride_from_website.' } : r
+        return Date.now() - r.began > 12_000 ? { ...r, msg: `The ${NAMES.model} has not picked up the trip yet. In MATLAB, run ride_from_website.` } : r
       })
     }).catch(() => {})
     const timer = window.setInterval(look, 2000)
@@ -128,10 +128,10 @@ export function Trip({ latest, source, battery, fahrenheit, server, savedRide, p
   const verdict = rest ?? plan
   const tone = soc === null ? 'off' : finished ? 'normal' : empty || verdict.arriveSoc < 0 ? 'critical' : verdict.arriveSoc < RESERVE ? 'warning' : 'normal'
   const kmToGo = d ? d.km - kmNow : trip.km
-  const title = hardware ? 'Trips use MATLAB or a saved ride' : soc === null ? 'Waiting for the battery' : finished ? 'Arrived' : empty ? 'The battery ran out'
+  const title = hardware ? `Trips use the ${NAMES.scooter} or a saved ride` : soc === null ? 'Waiting for the battery' : finished ? 'Arrived' : empty ? 'The battery ran out'
     : tone === 'critical' ? 'Not enough charge' : tone === 'warning' ? 'You will only just make it' : 'Yes, you will make it'
-  const line = hardware ? 'The bench battery runs on a fixed power supply, so its charge never falls. Choose MATLAB or Saved rides at the top.'
-    : soc === null ? (source === 'matlab' ? 'Waiting for MATLAB. In MATLAB, run ride_from_website.' : 'Waiting for the saved ride to load.')
+  const line = hardware ? `The ${NAMES.hardware} stays on the bench, so it cannot ride a road. Choose ${NAMES.scooter} or Saved rides at the top.`
+    : soc === null ? (source === 'matlab' ? `Waiting for the ${NAMES.model}. In MATLAB, run ride_from_website.` : 'Waiting for the saved ride to load.')
     : finished ? `With ${Math.round(charge)}% left`
     : empty ? `It stopped after ${kmNow.toFixed(1)} of ${trip.km.toFixed(1)} km.`
     : verdict.arriveSoc < 0 ? `You would stop about ${Math.max(1, Math.round(kmToGo - verdict.range))} km short. Charge to ${Math.min(100, Math.ceil(verdict.needed))}% first.`
@@ -176,7 +176,7 @@ export function Trip({ latest, source, battery, fahrenheit, server, savedRide, p
         <div className="trip-panel">
           <section className={`card status verdict ${hardware ? 'off' : tone}`} aria-live="polite">
             <div><h2>{title}</h2><p>{line}</p>
-              {hardware && <div className="buttons"><button className="secondary" onClick={() => onSource('matlab')}>Use MATLAB</button><button className="secondary" onClick={() => onSource('sim')}>Use a saved ride</button></div>}</div>
+              {hardware && <div className="buttons"><button className="secondary" onClick={() => onSource('matlab')}>Use the {NAMES.scooter}</button><button className="secondary" onClick={() => onSource('sim')}>Use a saved ride</button></div>}</div>
             {soc !== null && !hardware && <div className="big">{finished || empty ? Math.round(charge) : Math.max(0, Math.round(verdict.arriveSoc))}<small>{finished || empty ? '% left' : '% on arrival'}</small></div>}
           </section>
 
@@ -214,9 +214,9 @@ export function Trip({ latest, source, battery, fahrenheit, server, savedRide, p
           <section className="card track">
             <h2>Ride it</h2>
             {!ride ? <>
-              <p>{hardware ? 'Choose MATLAB or Saved rides at the top first.'
+              <p>{hardware ? `Choose ${NAMES.scooter} or Saved rides at the top first.`
                 : !d ? 'Pick From and To first. The scooter rides the real road.'
-                : source === 'matlab' ? `MATLAB rides this road in the Simulink model, with these hills, ${PACE}× faster than real time. The battery numbers are live from the model.`
+                : source === 'matlab' ? `The ${NAMES.model} rides this road in MATLAB Simulink, with these hills, ${PACE}× faster than real time. The battery numbers are live from the model.`
                 : `A saved recording plays while the scooter rides this road, ${PACE}× faster than real time. The charge is worked out from the distance.`}</p>
               <div className="buttons">
                 <button className="primary" onClick={start} disabled={!d || soc === null}><Icon name="route" size={18} />Start ride</button>
@@ -228,8 +228,8 @@ export function Trip({ latest, source, battery, fahrenheit, server, savedRide, p
                 <div><dt>Left</dt><dd>{Math.max(0, kmToGo).toFixed(1)} km</dd></div>
                 <div><dt>Ride time</dt><dd>{clock(rideSec)}</dd></div>
               </dl>
-              {liveSoc === null && ride.mode === 'matlab' ? <p className="battery off">MATLAB is getting the Simulink model ready.</p> : <Battery latest={latest} battery={battery} fahrenheit={fahrenheit} />}
-              <p className="hint">{ride.state === 'sending' ? 'Sending the trip to the server.' : ride.state === 'waiting' && !ride.msg ? 'Waiting for MATLAB to start the ride.' : ''}
+              {liveSoc === null && ride.mode === 'matlab' ? <p className="battery off">MATLAB is getting the {NAMES.model} ready.</p> : <Battery latest={latest} battery={battery} fahrenheit={fahrenheit} />}
+              <p className="hint">{ride.state === 'sending' ? 'Sending the trip to the server.' : ride.state === 'waiting' && !ride.msg ? `Waiting for the ${NAMES.model} to start the ride.` : ''}
                 {ride.msg ? `${ride.msg} ` : ''}
                 {riding && ride.state === 'riding' && (route.miss === null ? 'The path tracker checks its first guess after 10 ride-seconds.' : `The path tracker's guess from 10 ride-seconds ago was off by ${Math.round(route.miss)} m.`)}
                 {ride.state === 'stopped' && !ride.msg ? 'The ride was stopped.' : ''}</p>
@@ -251,7 +251,7 @@ export function Trip({ latest, source, battery, fahrenheit, server, savedRide, p
           </ul>
         </section>
       </div>
-      <p className="note">The two places go to free OpenStreetMap services to find the road and the hills. Nothing uses your live position: the ride is simulated. The estimate is for a full-size 3.98 kWh scooter battery, using the same constants as our MATLAB model.</p>
+      <p className="note">The two places go to free OpenStreetMap services to find the road and the hills. Nothing uses your live position: the ride is simulated. The estimate is for the {NAMES.model}: a 3.98 kWh battery laid out like the real scooter's, with our own estimates for weight, drag and cooling.</p>
     </div>
   )
 }
