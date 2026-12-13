@@ -1,6 +1,6 @@
 function stream_to_website(ride, startAt, speed)
 % Runs the Simulink scooter model and shows it live on the website.
-% On the website, choose MATLAB at the top.
+% On the website, choose Ola S1 Pro at the top. For a road picked on the Trip page, use ride_from_website.
 %
 %   stream_to_website                    a menu: pick one of the 8 conditions
 %   stream_to_website(7)                 condition 7, by number
@@ -47,7 +47,7 @@ fprintf('Ride %d: %s (%s)\n', k, S(k).label, S(k).name);
 connect_server();
 load_scenario(k);
 label = evalin('base', 'RIDE.label');
-fprintf('Streaming "%s" from %d s. Open the website and choose MATLAB.\n', label, startAt);
+fprintf('Streaming "%s" from %d s. On the website, choose Ola S1 Pro.\nThis plays a fixed ride. To ride a road from the Trip page, run ride_from_website instead.\n', label, startAt);
 out = stream_model(label, startAt, speed, []);
 fprintf('Finished: %d readings sent.\n', out.sent);
 end

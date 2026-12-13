@@ -13,7 +13,7 @@ server = connect_server();
 opts = weboptions('Timeout', 15);
 P = scooter_params();
 amb = 30;  T = amb;  done = [];  tick = 0;
-fprintf(['\nThe scooter is on, %.0f%% charge. On the website: choose MATLAB at the top,\n' ...
+fprintf(['\nThe scooter is on, %.0f%% charge. On the website: choose Ola S1 Pro at the top,\n' ...
     'then Trip, pick From and To, and press Start ride. Ctrl+C here to stop.\n\n'], soc);
 while true
     try

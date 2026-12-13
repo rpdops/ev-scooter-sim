@@ -9,6 +9,7 @@ import { Choice, Icon } from '../ui'
 const RouteMap = lazy(() => import('../RouteMap'))
 
 const PACE = 20     // the ride plays 20x faster than real time
+const PARKED = 'Parked, waiting for a trip'   // what ride_from_website sends between trips
 
 type Road = { state: 'none' | 'loading' | 'ok' | 'error'; data?: RoadRoute }
 /** A ride under way. matlab: MATLAB rides it in Simulink. saved: a saved recording plays while the scooter moves. */
@@ -109,6 +110,8 @@ export function Trip({ latest, source, battery, fahrenheit, server, savedRide, p
     return () => clearInterval(timer)
   }, [riding]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  // stream_to_website plays one of the 8 fixed rides: it cannot ride a road picked here, only ride_from_website can.
+  const fixedRide = source === 'matlab' && !ride && latest?.trip === null && latest.ride !== null && latest.ride !== PARKED ? latest.ride : null
   const usable = !hardware && battery !== null
   const liveSoc = usable ? latest?.soc ?? null : null
   const trip = { km: d?.km ?? manualKm, ascent: d?.ascent ?? 0, descent: d?.descent ?? 0, speed, passenger, city }
@@ -216,10 +219,11 @@ export function Trip({ latest, source, battery, fahrenheit, server, savedRide, p
             {!ride ? <>
               <p>{hardware ? `Choose ${NAMES.scooter} or Saved rides at the top first.`
                 : !d ? 'Pick From and To first. The scooter rides the real road.'
+                : fixedRide ? `MATLAB is playing the fixed ride "${fixedRide}" (stream_to_website), which cannot ride this road. In MATLAB, press Ctrl+C, then run ride_from_website.`
                 : source === 'matlab' ? `The ${NAMES.model} rides this road in MATLAB Simulink, with these hills, ${PACE}× faster than real time. The battery numbers are live from the model.`
                 : `A saved recording plays while the scooter rides this road, ${PACE}× faster than real time. The charge is worked out from the distance.`}</p>
               <div className="buttons">
-                <button className="primary" onClick={start} disabled={!d || soc === null}><Icon name="route" size={18} />Start ride</button>
+                <button className="primary" onClick={start} disabled={!d || soc === null || fixedRide !== null}><Icon name="route" size={18} />Start ride</button>
               </div>
             </> : <>
               <dl className="strip">
