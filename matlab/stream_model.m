@@ -4,11 +4,13 @@ function out = stream_model(label, startAt, speed, trip, watch)
 % ride_from_website and scooter_live.
 %   startAt  skip to this second
 %   speed    1 = real time, 20 = 20x faster (sent 20 readings at a time)
-%   trip     [] or a struct: id, s (metres ridden, one per second), v (m/s)
+%   trip     [] or a struct: id, s (metres ridden, one per second), v (m/s),
+%            and optionally t0 (trip seconds already ridden) and react (the
+%            statuses, such as {'warning','critical'}, that end the ride at once)
 %   watch    optional struct: server, done (trip ids already ridden). Every 2 s
 %            it asks the server for a new trip, and ends the ride if there is one.
-% out: the last reading sent, whether the website stopped the trip, and the
-% new trip that ended the ride (out.next), if any.
+% out: the last reading sent, whether the website stopped the trip, the new
+% trip that ended the ride (out.next), and the status it reacted to (out.reacted).
 if nargin < 5, watch = []; end
 m = 'scooter_model';
 nSteps = numel(evalin('base', 'in_v(:,1)')) - 1;
@@ -41,10 +43,13 @@ if ischar(u)
     if strcmp(u, 'start')
         S = struct('label', label, 'startAt', startAt, 'speed', speed, 'trip', trip, 'fails', 0, ...
             'sent', 0, 'last', '', 'clock', [], 'buf', [], 'reply', [], 'stopped', false, 'empty', false, ...
-            'watch', watch, 'looked', tic, 'next', []);
+            'watch', watch, 'looked', tic, 'next', [], 't0', 0, 'react', {{}}, 'reacted', '');
+        if isfield(trip, 't0'), S.t0 = trip.t0; end
+        if isfield(trip, 'react'), S.react = trip.react; end
     else
         S = flush(S, true);
-        out = struct('sent', S.sent, 'reply', S.reply, 'stopped', S.stopped, 'empty', S.empty, 'next', S.next);
+        out = struct('sent', S.sent, 'reply', S.reply, 'stopped', S.stopped, 'empty', S.empty, ...
+            'next', S.next, 'reacted', S.reacted);
     end
     return
 end
@@ -55,6 +60,7 @@ r = struct('soc', min(100, u(9)), 'voltage', u(2), 'current', u(3), 'power', u(4
     'heat_generation', u(8), 't', u(1), 'ride', S.label);
 if ~isempty(S.trip)
     k = min(numel(S.trip.s), u(1) + 1);
+    r.t = u(1) + S.t0;
     r.trip = S.trip.id;  r.km = S.trip.s(k) / 1000;  r.kmh = 3.6 * S.trip.v(k);
 end
 if isempty(S.buf), S.buf = r; else, S.buf(end+1) = r; end
@@ -103,6 +109,8 @@ if ok
     if isfield(reply, 'stop') && isequal(reply.stop, true)
         S.stopped = true;
         fprintf('The trip was stopped on the website.\n');
+    elseif any(strcmp(reply.status, S.react))
+        S.stopped = true;  S.reacted = reply.status;
     end
 elseif ~final
     S.fails = S.fails + 1;

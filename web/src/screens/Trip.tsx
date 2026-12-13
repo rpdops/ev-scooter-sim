@@ -89,11 +89,11 @@ export function Trip({ latest, source, battery, fahrenheit, server, savedRide, p
       setRide((r) => {
         if (!r || r.n !== ride.n) return r
         if (t.id !== r.id) return { ...r, state: 'stopped', msg: 'Someone started another trip, so this one ended.' }
-        if (t.status === 'stopped') return { ...r, state: 'stopped', msg: '' }
+        if (t.status === 'stopped') return { ...r, state: 'stopped', msg: l?.trip === r.id && l.ride?.endsWith('pulled over') ? 'The battery reached critical, so the scooter pulled over and stopped, as the alert said.' : '' }
         if (t.status === 'done') return { ...r, state: 'done', endKm: d!.km, endSec: lastSec.current }
         if (t.status === 'empty') return { ...r, state: 'empty', endKm: (l?.trip === r.id && l.km !== null ? l.km / d!.km : lastShare.current) * d!.km, endSec: lastSec.current }
         if (t.status === 'riding') return { ...r, state: 'riding', msg: '' }
-        return Date.now() - r.began > 12_000 ? { ...r, msg: `The ${NAMES.model} has not picked up the trip yet. In MATLAB, run ride_from_website.` } : r
+        return Date.now() - r.began > 12_000 ? { ...r, msg: `The ${NAMES.model} has not picked up the trip yet. In MATLAB, run scooter_live.` } : r
       })
     }).catch(() => {})
     const timer = window.setInterval(look, 2000)

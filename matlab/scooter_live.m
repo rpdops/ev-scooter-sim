@@ -1,21 +1,24 @@
-function scooter_live(ride, startAt, soc)
+function scooter_live(ride, startAt)
 % One command for the website's Ola S1 Pro view: stream and ride together.
 % While no trip is waiting it plays one of the 8 fixed conditions, over and
-% over, in real time. Press Start ride on the Trip page and it switches to
-% that road within 2 s, rides it 20x faster, then goes back to the condition.
+% over, in real time. Press Start ride on the Trip page and that same battery
+% rides the road, 20x faster: the charge, heat, air, cooling, worn cells and
+% fault carry straight over from the condition. The rider does what the
+% website says:
+%   warning   slow down to 25 km/h for the rest of the trip
+%   critical  pull over, stop, stay parked for 2 minutes, and end the trip
+% Then it goes back to the condition.
 %
-%   scooter_live                condition 1 between trips, trips start at 80%
-%   scooter_live(7)             condition 7 (internal short) between trips
+%   scooter_live                condition 1
+%   scooter_live(7)             condition 7 (internal short)
 %   scooter_live('short', 225)  from 225 s: the AI warns about 55 s in
 %   scooter_live('heat')        by short name, as in stream_to_website
-%   scooter_live(7, 0, 55)      and trips start at 55% charge
 %
-% The trip charge carries over from one trip to the next; the fixed
-% condition has its own charge and does not use it up. Stop with Ctrl+C.
+% Stop with Ctrl+C.
 if nargin < 1 || isempty(ride), ride = 1; end
 if nargin < 2, startAt = 0; end
-if nargin < 3, soc = 80; end
 READY = ' · Trip ready';   % the website reads this: Start ride stays on
+SLOW = 25;                 % km/h after a warning
 
 ids = {'city','downhill','empty','fast','heat','critical','short','worn'};
 C = scooter_scenarios();
@@ -25,49 +28,82 @@ end
 if ~isscalar(k) || k < 1 || k > numel(ids) || k ~= round(k)
     error('Choose a condition from 1 to 8, or one of: %s', strjoin(ids, ', '));
 end
+C = C(k);
+if isempty(C.T0), C.T0 = C.amb(1); end
 
 server = connect_server();
-T = 30;  done = [];
+watch = struct('server', server, 'done', []);
+key = weboptions('Timeout', 15, 'HeaderFields', {'X-API-Key', getenv('EV_KEY')});
 fprintf(['\nOn the website choose Ola S1 Pro. Between trips it plays "%s".\n' ...
-    'For a road: Trip, pick From and To, press Start ride. Ctrl+C here to stop.\n\n'], C(k).label);
+    'For a road: Trip, pick From and To, press Start ride. Ctrl+C here to stop.\n\n'], C.label);
 next = [];
 while true
     if isempty(next)
         % No trip yet: play the condition, and watch for one.
         load_scenario(k);
-        label = [evalin('base', 'RIDE.label') READY];
-        out = stream_model(label, startAt, 1, [], struct('server', server, 'done', done));
+        out = stream_model([C.label READY], startAt, 1, [], watch);
         next = out.next;
         if isempty(next), fprintf('The condition ride ended: playing it again.\n\n'); end
         continue
     end
-    % A trip is waiting: ride it.
+
+    % A trip is waiting: the condition's battery, as it is now, rides it.
     tr = next;  next = [];
-    done(end+1) = tr.id; %#ok<AGROW>
+    watch.done(end+1) = tr.id;
     if isempty(tr.profile), tr.profile = zeros(0, 2); end
-    [S, Pt] = trip_scenario(tr, soc / 100, T);
-    fprintf('Trip %d: %s, %.1f km at %g km/h.\n', tr.id, S.label, tr.km, tr.speed);
-    load_scenario(S, Pt);
-    out = stream_model(S.label, 0, 20, struct('id', tr.id, 's', S.s, 'v', S.v), ...
-        struct('server', server, 'done', done));
-    if ~isempty(out.reply)
-        soc = out.reply.soc;  T = out.reply.temperature;
+    at = out.reply;
+    if isempty(at)
+        at = struct('t', startAt, 'soc', 100 * C.soc0, 'temperature', C.T0, 'status', 'normal');
     end
-    if ~isempty(out.next)
-        next = out.next;        % a newer trip replaced this one
-    elseif out.stopped
-        fprintf('Trip stopped. Charge now %.0f%%. Back to the condition.\n\n', soc);
-    else
-        try
-            webwrite(sprintf('%s/api/trip/done?id=%d&empty=%s', server, tr.id, mat2str(out.empty)), '', ...
-                weboptions('Timeout', 15, 'HeaderFields', {'X-API-Key', getenv('EV_KEY')}));
-        catch err
-            fprintf(2, 'Could not mark the trip done: %s\n', err.message);
-        end
-        if out.empty, fprintf('The battery ran out before the end.\n\n');
-        else, fprintf('Arrived. Charge now %.0f%%. Back to the condition.\n\n', soc);
-        end
+    soc = at.soc;  T = at.temperature;
+    o = struct('C', C, 'tc', at.t, 't0', 0, 's0', 0, 'v0', 0, 'cap', inf, 'park', false);
+    react = {'warning', 'critical'};
+    switch at.status                       % already warned on the condition ride
+        case 'warning',  o.cap = SLOW;  react = {'critical'};
+        case 'critical', o.park = true; react = {};
     end
-    if soc < 5, soc = 80; fprintf('Charge was nearly empty: recharged to 80%% for the next trip.\n'); end
+    fprintf('Trip %d: %s to %s, %.1f km at %g km/h, on the "%s" battery: %.0f%%, %.1f C.\n', ...
+        tr.id, tr.start, tr.end, tr.km, min(tr.speed, o.cap), C.label, soc, T);
+    if o.park, fprintf('The battery is already critical: the scooter does not ride.\n'); end
+    while true
+        [S, Pt] = trip_scenario(tr, soc / 100, T, o);
+        load_scenario(S, Pt);
+        out = stream_model(S.label, 0, 20, struct('id', tr.id, 's', S.s, 'v', S.v, ...
+            't0', o.t0, 'react', {react}), watch);
+        if ~isempty(out.reply)
+            soc = out.reply.soc;  T = out.reply.temperature;
+            o.t0 = out.reply.t + 1;  o.s0 = 1000 * out.reply.km;  o.v0 = out.reply.kmh / 3.6;
+        end
+        if ~isempty(out.next)
+            next = out.next;               % a newer trip replaced this one
+            break
+        end
+        if strcmp(out.reacted, 'warning')
+            fprintf('WARNING on the website: "slow down". Riding at %d km/h from %.2f km.\n', SLOW, o.s0 / 1000);
+            o.cap = SLOW;  react = {'critical'};
+            continue
+        end
+        if strcmp(out.reacted, 'critical')
+            fprintf('CRITICAL on the website: "stop the scooter". Pulling over at %.2f km.\n', o.s0 / 1000);
+            o.park = true;  react = {};
+            continue
+        end
+        if out.stopped
+            fprintf('Trip stopped. Back to the condition.\n\n');
+        elseif o.park
+            try, webwrite([server '/api/trip/stop'], '', key); catch, end
+            fprintf('Stayed pulled over with the battery critical: trip ended at %.2f km.\n\n', o.s0 / 1000);
+        else
+            try
+                webwrite(sprintf('%s/api/trip/done?id=%d&empty=%s', server, tr.id, mat2str(out.empty)), '', key);
+            catch err
+                fprintf(2, 'Could not mark the trip done: %s\n', err.message);
+            end
+            if out.empty, fprintf('The battery ran out before the end.\n\n');
+            else, fprintf('Arrived with %.0f%% charge. Back to the condition.\n\n', soc);
+            end
+        end
+        break
+    end
 end
 end

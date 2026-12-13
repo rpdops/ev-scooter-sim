@@ -96,7 +96,7 @@ In MATLAB, from the `matlab` folder:
 | `build_scooter_model` | Rebuilds the Simulink model from code |
 | `stream_to_website('short', 225)` | Runs Simulink and shows it on the website, from 225 s |
 | `ride_from_website` | Waits for a trip from the website's Trip page, rides that road in Simulink 20× faster, and streams it back. The charge carries over between trips |
-| `scooter_live('short', 225)` | Both in one command. Plays a condition in real time and loops it. When Start ride is pressed on the Trip page it switches to that road within 2 s, rides it at 20×, then goes back to the condition |
+| `scooter_live('short', 225)` | Both in one command. Plays a condition in real time and loops it. When Start ride is pressed on the Trip page, that same battery (charge, heat, air, cooling, worn cells, fault) rides the road at 20×. At a warning the rider slows to 25 km/h; at critical the scooter pulls over, stays parked 2 minutes and the trip ends. Then it goes back to the condition |
 
 ## How it works
 
