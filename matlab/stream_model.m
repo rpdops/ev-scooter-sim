@@ -41,7 +41,7 @@ persistent S
 out = 0;                                  % the block needs a number back
 if ischar(u)
     if strcmp(u, 'start')
-        S = struct('label', label, 'startAt', startAt, 'speed', speed, 'trip', trip, 'fails', 0, ...
+        S = struct('label', fitLabel(label), 'startAt', startAt, 'speed', speed, 'trip', trip, 'fails', 0, ...
             'sent', 0, 'last', '', 'clock', [], 'buf', [], 'reply', [], 'stopped', false, 'empty', false, ...
             'watch', watch, 'looked', tic, 'next', [], 't0', 0, 'react', {{}}, 'reacted', '');
         if isfield(trip, 't0'), S.t0 = trip.t0; end
@@ -83,6 +83,23 @@ end
 pause(max(0.01, (u(1) - S.startAt + 1) / S.speed - toc(S.clock)));
 end
 
+function s = fitLabel(s)
+% The server takes ride names of up to 60 characters. Shorten the longest part
+% (place names can be long), but keep the endings the website reads.
+MAX = 60;  SEP = ' · ';
+parts = strsplit(s, SEP);
+keep = ismember(parts, {'pulled over', 'Trip ready'});
+while numel(strjoin(parts, SEP)) > MAX
+    n = cellfun(@numel, parts);  n(keep) = 0;
+    [m, i] = max(n);
+    if m <= 4, break; end
+    cut = min(m - 3, numel(strjoin(parts, SEP)) - MAX + 1);
+    parts{i} = [strtrim(parts{i}(1:m - cut)) char(8230)];
+end
+s = strjoin(parts, SEP);
+if numel(s) > MAX, s = s(1:MAX); end
+end
+
 function tr = newTrip(watch)
 % A trip waiting on the server that has not been ridden yet, or [].
 tr = [];
@@ -116,7 +133,7 @@ elseif ~final
     S.fails = S.fails + 1;
     if S.fails >= 3
         S.fails = 0;  S.stopped = true;
-        fprintf(2, 'The server is not answering, so the ride was stopped.\n');
+        fprintf(2, 'The server did not take the readings 3 times in a row, so the ride was stopped.\n');
     end
 end
 end
