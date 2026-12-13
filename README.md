@@ -53,6 +53,7 @@ Hardware and MATLAB both go through the server and the same AI. They can run at 
     stream_to_website                 % a menu of the 8 conditions: type 1-8
     stream_to_website('short', 225)   % a cell fails: the AI warns about 55 seconds in
     ride_from_website                 % MATLAB becomes the scooter for the Trip page
+    scooter_live('short', 225)        % both in one: plays a condition, rides a trip when Start is pressed
 
 Both ask for the server key. It is `INGEST_KEY`, on the Environment page of the Render service. On a Mac, type `python3` instead of `python`.
 
@@ -95,6 +96,7 @@ In MATLAB, from the `matlab` folder:
 | `build_scooter_model` | Rebuilds the Simulink model from code |
 | `stream_to_website('short', 225)` | Runs Simulink and shows it on the website, from 225 s |
 | `ride_from_website` | Waits for a trip from the website's Trip page, rides that road in Simulink 20× faster, and streams it back. The charge carries over between trips |
+| `scooter_live('short', 225)` | Both in one command. Plays a condition in real time and loops it. When Start ride is pressed on the Trip page it switches to that road within 2 s, rides it at 20×, then goes back to the condition |
 
 ## How it works
 

@@ -1,14 +1,18 @@
-function out = stream_model(label, startAt, speed, trip)
+function out = stream_model(label, startAt, speed, trip, watch)
 % Runs scooter_model on the ride now in the workspace (load_scenario) and
-% sends every second of it to the website. Used by stream_to_website and
-% ride_from_website.
+% sends every second of it to the website. Used by stream_to_website,
+% ride_from_website and scooter_live.
 %   startAt  skip to this second
 %   speed    1 = real time, 20 = 20x faster (sent 20 readings at a time)
 %   trip     [] or a struct: id, s (metres ridden, one per second), v (m/s)
-% out: the last reading sent, and whether the website stopped the trip.
+%   watch    optional struct: server, done (trip ids already ridden). Every 2 s
+%            it asks the server for a new trip, and ends the ride if there is one.
+% out: the last reading sent, whether the website stopped the trip, and the
+% new trip that ended the ride (out.next), if any.
+if nargin < 5, watch = []; end
 m = 'scooter_model';
 nSteps = numel(evalin('base', 'in_v(:,1)')) - 1;
-sendNow('start', label, startAt, speed, trip);
+sendNow('start', label, startAt, speed, trip, watch);
 setappdata(0, 'stream_send', @(u) sendNow(u));
 sender = [m '/Send to website'];
 wasOpen = bdIsLoaded(m);
@@ -28,7 +32,7 @@ sim(m);
 out = sendNow('end');
 end
 
-function out = sendNow(u, label, startAt, speed, trip)
+function out = sendNow(u, label, startAt, speed, trip, watch)
 % u = the 9 CSV columns, once a second. Must not be a nested function: MATLAB
 % would then never run the clean-up above.
 persistent S
@@ -36,10 +40,11 @@ out = 0;                                  % the block needs a number back
 if ischar(u)
     if strcmp(u, 'start')
         S = struct('label', label, 'startAt', startAt, 'speed', speed, 'trip', trip, 'fails', 0, ...
-            'sent', 0, 'last', '', 'clock', [], 'buf', [], 'reply', [], 'stopped', false, 'empty', false);
+            'sent', 0, 'last', '', 'clock', [], 'buf', [], 'reply', [], 'stopped', false, 'empty', false, ...
+            'watch', watch, 'looked', tic, 'next', []);
     else
         S = flush(S, true);
-        out = struct('sent', S.sent, 'reply', S.reply, 'stopped', S.stopped, 'empty', S.empty);
+        out = struct('sent', S.sent, 'reply', S.reply, 'stopped', S.stopped, 'empty', S.empty, 'next', S.next);
     end
     return
 end
@@ -55,12 +60,31 @@ end
 if isempty(S.buf), S.buf = r; else, S.buf(end+1) = r; end
 if u(9) <= 0.5 && ~isempty(S.trip), S.empty = true; end
 if numel(S.buf) >= max(1, round(S.speed)) || S.empty, S = flush(S, false); end
+if ~isempty(S.watch) && toc(S.looked) >= 2
+    S.looked = tic;
+    S.next = newTrip(S.watch);
+    if ~isempty(S.next)
+        S = flush(S, false);
+        S.stopped = true;
+        fprintf('\nA trip was started on the website: switching to it.\n');
+    end
+end
 if S.stopped || S.empty
     set_param('scooter_model', 'SimulationCommand', 'stop');
     return
 end
 % keep time: this reading is due (t - startAt + 1)/speed seconds after the first
 pause(max(0.01, (u(1) - S.startAt + 1) / S.speed - toc(S.clock)));
+end
+
+function tr = newTrip(watch)
+% A trip waiting on the server that has not been ridden yet, or [].
+tr = [];
+try
+    t = webread([watch.server '/api/trip'], weboptions('Timeout', 3));
+    if isfield(t, 'id') && strcmp(t.status, 'waiting') && ~ismember(t.id, watch.done), tr = t; end
+catch
+end
 end
 
 function S = flush(S, final)
