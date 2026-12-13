@@ -1,6 +1,7 @@
 // Real places and roads, from free OpenStreetMap services that work straight from the browser:
 //   Nominatim, then Photon, then Open-Meteo   place search
-//   OSRM              the road route between two places
+//   OSRM              the road route between two places (the public demo server, then the
+//                     FOSSGIS one that openstreetmap.org uses, if the first is busy or down)
 //   Open-Meteo        ground height along the route, for the hills
 // Only the two places are sent, never the battery data.
 import type { LatLng } from './useRoute'
@@ -69,12 +70,33 @@ async function openMeteo(text: string, _near: LatLng, signal: AbortSignal): Prom
   return (j.results ?? []).map((p) => ({ name: p.name, detail: tidy(p.name, [p.admin2, p.admin1, p.country]), at: [p.latitude, p.longitude] }))
 }
 
+const ROUTERS = ['https://router.project-osrm.org/route/v1/driving', 'https://routing.openstreetmap.de/routed-car/route/v1/driving']
+type Osrm = { code: string; routes?: { distance: number; duration: number; geometry: { coordinates: [number, number][] } }[] }
+
+/** fetch, but give up after `ms`, or when `signal` aborts. */
+async function fetchWithin(url: string, signal: AbortSignal, ms: number) {
+  const own = new AbortController()
+  const stop = () => own.abort()
+  signal.addEventListener('abort', stop)
+  const timer = setTimeout(stop, ms)
+  try { return await fetch(url, { signal: own.signal }) } finally { clearTimeout(timer); signal.removeEventListener('abort', stop) }
+}
+
 export async function roadRoute(from: LatLng, to: LatLng, signal: AbortSignal): Promise<RoadRoute> {
-  const url = `https://router.project-osrm.org/route/v1/driving/${from[1]},${from[0]};${to[1]},${to[0]}?overview=full&geometries=geojson`
-  const r = await fetch(url, { signal })
-  const j = await r.json() as { code: string; routes?: { distance: number; duration: number; geometry: { coordinates: [number, number][] } }[] }
-  const best = j.routes?.[0]
-  if (j.code !== 'Ok' || !best) throw new Error('route')
+  let best: NonNullable<Osrm['routes']>[number] | undefined
+  for (const base of ROUTERS) {               // a free server can be busy or down: try the next one
+    if (signal.aborted) throw new Error('aborted')
+    try {
+      const r = await fetchWithin(`${base}/${from[1]},${from[0]};${to[1]},${to[0]}?overview=full&geometries=geojson`, signal, 12_000)
+      if (!r.ok) continue
+      const j = await r.json() as Osrm
+      if (j.code === 'Ok' && j.routes?.[0]) { best = j.routes[0]; break }
+      if (j.code === 'NoRoute') throw new Error('no road')    // a real answer: no road joins them
+    } catch (e) {
+      if (signal.aborted || (e as Error).message === 'no road') throw e
+    }
+  }
+  if (!best) throw new Error('route')
   const path = best.geometry.coordinates.map(([lng, lat]): LatLng => [lat, lng])
   const { ascent, descent, profile } = await hills(path, signal).catch(() => ({ ascent: 0, descent: 0, profile: [] }))
   return { km: best.distance / 1000, path, ascent, descent, profile, carKmh: best.distance / Math.max(1, best.duration) * 3.6 }
@@ -85,7 +107,7 @@ async function hills(path: LatLng[], signal: AbortSignal) {
   const n = Math.min(100, path.length)
   const pick = Array.from({ length: n }, (_, i) => path[Math.round((i * (path.length - 1)) / Math.max(1, n - 1))])
   const url = `https://api.open-meteo.com/v1/elevation?latitude=${pick.map((p) => p[0].toFixed(5)).join(',')}&longitude=${pick.map((p) => p[1].toFixed(5)).join(',')}`
-  const r = await fetch(url, { signal })
+  const r = await fetchWithin(url, signal, 12_000)
   if (!r.ok) throw new Error('heights')
   const h = (await r.json() as { elevation: number[] }).elevation
   const smooth = h.map((_, i) => (h[Math.max(0, i - 1)] + h[i] + h[Math.min(h.length - 1, i + 1)]) / 3)   // map heights are a little noisy
