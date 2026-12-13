@@ -5,7 +5,8 @@ function scooter_live(ride, startAt)
 % rides the road, 20x faster: the charge, heat, air, cooling, worn cells and
 % fault carry straight over from the condition. The rider does what the
 % website says:
-%   warning   slow down to 25 km/h for the rest of the trip
+%   warning   slow down to 25 km/h for the rest of the trip, and work out
+%             what would have happened at the planned speed (shown on the map)
 %   critical  pull over, stop, stay parked for 2 minutes, and end the trip
 % Then it goes back to the condition.
 %
@@ -65,8 +66,11 @@ while true
     fprintf('Trip %d: %s to %s, %.1f km at %g km/h, on the "%s" battery: %.0f%%, %.1f C.\n', ...
         tr.id, tr.start, tr.end, tr.km, min(tr.speed, o.cap), C.label, soc, T);
     if o.park, fprintf('The battery is already critical: the scooter does not ride.\n'); end
+    alt = '';                              % what the planned speed would have done
+    if o.cap < tr.speed && ~o.park, alt = withoutSlowing(tr, soc, T, o); end
     while true
         [S, Pt] = trip_scenario(tr, soc / 100, T, o);
+        if ~isempty(alt) && ~o.park, S.label = [S.label ' · ' alt]; end
         load_scenario(S, Pt);
         out = stream_model(S.label, 0, 20, struct('id', tr.id, 's', S.s, 'v', S.v, ...
             't0', o.t0, 'react', {react}), watch);
@@ -81,6 +85,7 @@ while true
         if strcmp(out.reacted, 'warning')
             fprintf('WARNING on the website: "slow down". Riding at %d km/h from %.2f km.\n', SLOW, o.s0 / 1000);
             o.cap = SLOW;  react = {'critical'};
+            alt = withoutSlowing(tr, soc, T, o);
             continue
         end
         if strcmp(out.reacted, 'critical')
@@ -105,5 +110,28 @@ while true
         end
         break
     end
+end
+end
+
+function txt = withoutSlowing(tr, soc, T, o)
+% The rest of the trip at the planned speed, with no warning obeyed, run in the
+% fast plain-MATLAB copy of the model (scooter_sim). For the map: did slowing
+% down keep the battery out of critical?
+txt = '';
+try
+    o.cap = inf;  o.park = false;
+    [S, P] = trip_scenario(tr, soc / 100, T, o);
+    X = scooter_sim(S, P);
+    if istable(X), X = X{:, :}; end
+    k = find(X(:, 5) >= 60, 1);
+    if isempty(k)
+        txt = sprintf('else peak %.1f C', max(X(:, 5)));
+        fprintf('At the planned %g km/h it would have peaked at %.1f C.\n', tr.speed, max(X(:, 5)));
+    else
+        txt = sprintf('else 60 C at %.1f km', S.s(k) / 1000);
+        fprintf('At the planned %g km/h it would have reached 60 C at %.1f km.\n', tr.speed, S.s(k) / 1000);
+    end
+catch err
+    fprintf(2, 'Could not work out the planned-speed ride: %s\n', err.message);
 end
 end

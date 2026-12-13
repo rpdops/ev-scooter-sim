@@ -3,11 +3,13 @@ import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import type { LatLng, Route } from './useRoute'
 
-type Props = { route: Route | null; plan: LatLng[] | null; from: LatLng | null; to: LatLng | null }
-type Layers = { m: L.Map; plan: L.Polyline; from: L.CircleMarker; to: L.CircleMarker; raw: L.LayerGroup; clean: L.Polyline; ahead: L.Polyline; me: L.CircleMarker; end: L.CircleMarker; placed: boolean }
+/** A place on the ride where the rider acted on a battery alert. */
+export type Mark = { at: LatLng; tone: 'warning' | 'critical'; text: string }
+type Props = { route: Route | null; plan: LatLng[] | null; from: LatLng | null; to: LatLng | null; marks?: Mark[] }
+type Layers = { m: L.Map; plan: L.Polyline; from: L.CircleMarker; to: L.CircleMarker; raw: L.LayerGroup; clean: L.Polyline; ahead: L.Polyline; me: L.CircleMarker; end: L.CircleMarker; marks: L.LayerGroup; placed: boolean }
 
 /** The planned road (grey), and during a simulated ride: GPS-like dots, the cleaned path, the next 10 seconds. */
-export default function RouteMap({ route, plan, from, to }: Props) {
+export default function RouteMap({ route, plan, from, to, marks = [] }: Props) {
   const box = useRef<HTMLDivElement>(null)
   const map = useRef<Layers | null>(null)
 
@@ -23,7 +25,8 @@ export default function RouteMap({ route, plan, from, to }: Props) {
     const dot = (fill: string) => L.circleMarker([0, 0], { radius: 8, color: '#090d11', weight: 3, fillColor: fill, fillOpacity: 1 })
     const end = L.circleMarker([0, 0], { radius: 7, color: '#69a7ff', weight: 3, fillColor: '#090d11', fillOpacity: 1 })
     const me = L.circleMarker([0, 0], { radius: 9, color: '#fff', weight: 3, fillColor: '#51ef89', fillOpacity: 1 })
-    map.current = { m, plan, from: dot('#f4f7f5'), to: dot('#ffb547'), raw, clean, ahead, me, end, placed: false }
+    const marks = L.layerGroup().addTo(m)
+    map.current = { m, plan, from: dot('#f4f7f5'), to: dot('#ffb547'), raw, clean, ahead, me, end, marks, placed: false }
     const fit = new ResizeObserver(() => m.invalidateSize())
     fit.observe(box.current!)
     return () => { fit.disconnect(); m.remove(); map.current = null }
@@ -58,6 +61,19 @@ export default function RouteMap({ route, plan, from, to }: Props) {
     if (s.placed) s.m.panTo(here, { animate: true, duration: 0.8 })
     else { s.m.setView(here, 15); s.placed = true }      // 20x is fast: show the neighbourhood
   }, [route])
+
+  // Where the rider slowed down or pulled over, labelled on the road.
+  useEffect(() => {
+    const s = map.current
+    if (!s) return
+    s.marks.clearLayers()
+    for (const k of marks) {
+      const color = k.tone === 'critical' ? '#ff5d62' : '#ffb547'
+      L.circleMarker(k.at, { radius: 8, color: '#090d11', weight: 3, fillColor: color, fillOpacity: 1 })
+        .bindTooltip(k.text, { permanent: true, direction: 'top', offset: [0, -8], className: `mark-tip ${k.tone}` })
+        .addTo(s.marks)
+    }
+  }, [marks])
 
   return <div className="map" ref={box} role="img" aria-label="Map of the trip" />
 }

@@ -5,6 +5,8 @@ import { useRoute, type Drive, type LatLng } from '../useRoute'
 import { COPY, NAMES, type Sample } from '../telemetry'
 import { serverUrl, showTemp, type Source } from '../settings'
 import { Choice, Icon } from '../ui'
+import { ADVISED, RideStory, readRide, type Action, type RideEvent, type Tone, type WhatIf } from '../RideStory'
+import type { Mark } from '../RouteMap'
 
 const RouteMap = lazy(() => import('../RouteMap'))
 
@@ -35,6 +37,8 @@ export function Trip({ latest, source, battery, fahrenheit, server, savedRide, p
   const [manualKm, setManualKm] = useState(25)
   const [ride, setRide] = useState<Ride | null>(null)
   const [, tick] = useState(0)
+  const [events, setEvents] = useState<(RideEvent & { at: LatLng | null; mark: boolean })[]>([])
+  const seen = useRef<{ level: Tone; action: Action; peak: number | null; whatIf: WhatIf | null }>({ level: 'normal', action: '', peak: null, whatIf: null })
   const latestRef = useRef(latest)
   const lastSec = useRef(0)
   const lastShare = useRef(0)
@@ -147,6 +151,29 @@ export function Trip({ latest, source, battery, fahrenheit, server, savedRide, p
   let rideSec = !ride ? 0 : ride.mode === 'saved' ? Math.min((Date.now() - ride.began) / 1000 * PACE, (trip.km / speed) * 3600) : latest?.trip === ride.id ? latest?.t ?? 0 : 0
   if (ride?.endSec !== undefined) rideSec = ride.endSec
   else if (riding && rideSec > lastSec.current) lastSec.current = rideSec
+  // MATLAB rides: note each time the battery's level goes up, and each time the rider acts on it, with where it happened.
+  const here = route.clean.at(-1) ?? route.raw.at(-1) ?? null
+  useEffect(() => {
+    if (!ride || ride.mode !== 'matlab' || !latest || latest.trip !== ride.id) return
+    const s = seen.current
+    const { action, whatIf } = readRide(latest.ride)
+    const km = latest.km ?? 0
+    const add: typeof events = []
+    s.peak = Math.max(s.peak ?? latest.temp, latest.temp)
+    if (whatIf) s.whatIf = whatIf
+    const rank = { normal: 0, warning: 1, critical: 2 }
+    if (rank[latest.level] > rank[s.level]) {
+      s.level = latest.level
+      add.push({ km, tone: latest.level, text: `${latest.level === 'critical' ? 'Critical' : 'Warning'} at ${showTemp(latest.temp, fahrenheit)} ${fahrenheit ? '°F' : '°C'}`, at: here, mark: false })
+    }
+    if (action && action !== s.action) {
+      s.action = action
+      add.push({ km, tone: action === 'pulled' ? 'critical' : 'warning', text: action === 'pulled' ? 'Pulled over' : `Slowed to ${ADVISED} km/h`, at: here, mark: true })
+    }
+    if (add.length) setEvents((e) => [...e, ...add])
+  }, [latest]) // eslint-disable-line react-hooks/exhaustive-deps
+  const marks = useMemo<Mark[]>(() => events.flatMap((e) => e.mark && e.at && e.tone !== 'normal' ? [{ at: e.at, tone: e.tone, text: e.text }] : []), [events])
+
   const nowKmh = ride?.mode === 'saved' ? (finished ? 0 : speed) : latest?.trip === ride?.id ? latest?.kmh ?? 0 : 0
 
   const start = () => {
@@ -154,6 +181,8 @@ export function Trip({ latest, source, battery, fahrenheit, server, savedRide, p
     const n = (ride?.n ?? 0) + 1
     lastSec.current = 0
     lastShare.current = 0
+    seen.current = { level: 'normal', action: '', peak: null, whatIf: null }
+    setEvents([])
     if (source === 'sim') {
       play(savedRide, PACE, 0, true)
       return setRide({ n, mode: 'saved', id: null, began: Date.now(), soc0: charge, state: 'riding', msg: '', endKm: null })
@@ -248,7 +277,10 @@ export function Trip({ latest, source, battery, fahrenheit, server, savedRide, p
         </div>
 
         <section className="card trip-map">
-          <Suspense fallback={<div className="map" />}><RouteMap route={ride ? route : null} plan={d?.path ?? null} from={from?.at ?? null} to={to?.at ?? null} /></Suspense>
+          <Suspense fallback={<div className="map" />}><RouteMap route={ride ? route : null} plan={d?.path ?? null} from={from?.at ?? null} to={to?.at ?? null} marks={ride ? marks : []} /></Suspense>
+          {ride && <RideStory kmh={riding ? nowKmh : 0} planned={speed} action={latest?.trip === ride.id ? readRide(latest.ride).action || seen.current.action : seen.current.action}
+            tone={ride.mode === 'matlab' && latest?.trip === ride.id ? latest.level : 'normal'} temp={ride.mode === 'matlab' && latest?.trip === ride.id ? latest.temp : null}
+            peak={seen.current.peak} whatIf={seen.current.whatIf} events={events} fahrenheit={fahrenheit} />}
           {ride && route.status && <p className="map-status" role="status">{route.status}</p>}
           {!ride && !d && <p className="map-status">Choose where you are going, and the road appears here.</p>}
           <ul className="legend">

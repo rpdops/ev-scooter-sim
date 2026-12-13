@@ -88,7 +88,7 @@ function s = fitLabel(s)
 % (place names can be long), but keep the endings the website reads.
 MAX = 60;  SEP = ' · ';
 parts = strsplit(s, SEP);
-keep = ismember(parts, {'pulled over', 'Trip ready'});
+keep = ismember(parts, {'pulled over', 'Trip ready', 'slowed'}) | startsWith(parts, 'else ');
 while numel(strjoin(parts, SEP)) > MAX
     n = cellfun(@numel, parts);  n(keep) = 0;
     [m, i] = max(n);

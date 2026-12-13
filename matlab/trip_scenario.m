@@ -87,7 +87,10 @@ if ~isempty(o.C)
     S.fault = interp1(C.t, C.fault, min(C.t(end), o.tc + o.t0 + t));
     S.label = [S.label ' · ' C.label];
 end
-if o.park, S.label = [S.label ' · pulled over']; end
+% The website reads these endings to show what the rider did.
+if o.park, S.label = [S.label ' · pulled over'];
+elseif o.cap < trip.speed, S.label = [S.label ' · slowed'];
+end
 P = scooter_params();
 if trip.passenger, P.m = P.m + 70; end     % a second rider (assumed 70 kg)
 end
