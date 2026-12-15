@@ -1,78 +1,56 @@
-# VOLTRA — EV Battery Safety & Range Intelligence (Flutter)
+# VOLTRA app (Flutter)
 
-Android-first. Provider · Clean Architecture · go_router · responsive · dark theme default.
+The same app as the website in `web/`, rebuilt in Flutter so it runs as an Android and iPhone app **and** as a website. Same screens, same colours, same alerts, same server.
 
-## Run
+| Screen | What it does |
+|---|---|
+| Home | Battery charge, the scooter, fire-risk gauge, temperature, rate of rise, time to 60 °C, live charts, the battery check-up, and "Simulate a problem" |
+| Trip | Pick From and To (OpenStreetMap), check the road, hills and charge, then ride it on the map with MATLAB or a saved ride. The GRU path tracker runs on the device |
+| History | Alerts since the app opened, and the 11 saved rides |
+| Settings | Server address, sound, vibration, °C or °F |
 
-```bash
-flutter create . --platforms=android      # once, generates android/ (keeps lib/ and pubspec.yaml)
-flutter pub get
-flutter run
-```
+The switch at the top picks the battery source, as on the website: **4S pack** (ESP32), **Ola S1 Pro** (MATLAB Simulink), or **Saved rides** (built in, needs no server).
 
-Put these in `assets/images/` (already declared in pubspec):
+## Run it
 
-| file | notes |
-|------|-------|
-| `logo.png` | the VOLTRA logo (splash + header; falls back to a bolt icon) |
-| `car.png`  | transparent 3D car PNG, as in your reference (mirrored + cropped in code so the rear half leaves the left edge; falls back to a vector silhouette) |
+Install Flutter (3.50 or newer), then from this folder:
 
-## Structure
+    flutter pub get
+    flutter run -d chrome                     # website
+    flutter run                               # phone or emulator
 
-```
-lib/
-  main.dart, app.dart, injection.dart        composition root
-  core/        constants (thresholds), theme, router, responsive utils
-  shared/      reusable widgets (chart, bars, cards, shell, status UI)
-  features/
-    telemetry/ domain (entity, repo, use cases) · data (simulated + HTTP sources) · presentation (provider, Splash/Home/Details)
-    history/   charging sessions + session detail
-    settings/  persisted settings (shared_preferences)
-    trip/      Phase 2 planner + result (mock data source)
-    alerts/    warning banner, connection lost, recovered, full-screen critical overlay
-```
+Connect it to the Render server by building with its address, or type it in Settings:
 
-Dependency rule: `presentation → domain ← data`. Domain has no Flutter imports.
+    flutter run -d chrome --dart-define=SERVER_URL=https://voltra-server.onrender.com
+    flutter build web --release --dart-define=SERVER_URL=https://voltra-server.onrender.com
+    flutter build apk --release --dart-define=SERVER_URL=https://voltra-server.onrender.com
 
-## Responsive behaviour
+On the website, `?server=https://...` and `?source=sim|live|matlab` at the end of the link work too.
+GitHub Pages builds and publishes it whenever `app/` changes (`.github/workflows/website.yml`, repository variable `SERVER_URL`).
 
-| Width | Navigation | Home | Other pages |
-|-------|-----------|------|-------------|
-| < 600 (phones) | bottom bar | 1 column; metric cards wrap 3 → 2+1 on very narrow screens | full width |
-| 600–759 (small tablets) | bottom bar (rail from 720) | 1 column, centred (max 640) | centred, max 900 |
-| ≥ 760 (tablets, landscape, desktop) | side rail | 2 columns: status + car + gauge │ metrics + data strip | History becomes a 2–3 column grid, Details puts chart and tiles side by side |
+## Where things are
 
-Building blocks (in `lib/shared/widgets/` and `lib/core/utils/responsive.dart`):
-`PageBody` (centre + max width), `AdaptiveGrid` (as many equal-height columns as fit, no fixed aspect ratio so nothing overflows),
-`AdaptiveRow` (side by side or stacked), and size-from-width widgets (`VehicleHero`, `RiskGauge`).
-System text size is honoured up to 1.35×.
+    lib/
+      main.dart            the shell: navigation, source switch, warning banner, full-screen critical alert
+      telemetry.dart       readings from the server (/api/latest, /api/sources) or a saved ride, alert levels
+      settings.dart        saved settings, server address
+      range.dart           range and charge estimate (same constants as matlab/scooter_params.m)
+      places.dart          place search, road route and hills (Nominatim, Photon, Open-Meteo, OSRM)
+      path_tracker.dart    the GRU path tracker, reading assets/path_tracker.bin
+      route_sim.dart       simulated GPS along the road, fed to the path tracker
+      screens/             home, trip, history, settings
+      widgets/             chart, scooter, gauges, map, ride story, buttons
+    assets/
+      rides/*.json         the saved rides (copied from web/public/rides)
+      rides_index.json     their names (copied from web/src/rides.json)
+      path_tracker.bin     the path tracker weights (copied from web/public)
 
-Rule when adding widgets: do **not** put a `LayoutBuilder` inside an `AdaptiveGrid` tile (its rows use `IntrinsicHeight`).
+After `npm run rides` or `python model/score_rides.py` changes the website's rides, copy them here too:
 
-## Dynamic behaviour
+    cp ../web/public/rides/*.json assets/rides/ && cp ../web/src/rides.json assets/rides_index.json
 
-- **Settings → "Use simulated data"** switches between the built-in demo feed and the FastAPI server, live, without restart.
-- **Server address** is editable; **Test connection** pings it.
-- Home → **Run live safety demo** plays Normal → Warning (banner) → Critical (overlay) → Back to normal.
-- Temperature unit (°C/°F) and theme (dark/light/system) apply everywhere instantly.
-- Status colors, thresholds and alert cooldown all live in `core/constants/thresholds.dart`.
+## Tests
 
-## Connecting the real backend
+    flutter test
 
-`ApiConfig.livePath` (`/live`) and the JSON keys in `Telemetry.fromJson` are the only things to align with `main.py`.
-Accepted keys: `soc`, `voltage`, `current`, `temperature` (or `cell_temperature`), `risk` (0–1 or 0–100),
-`time_to_critical` (null = no danger, 0 = critical now), `status`, `charging`, `ambient_temp`, `power`,
-`gradient`, `heat_generation`. If your server pushes over WebSocket instead of polling, add a new
-`TelemetrySource` implementation; nothing else changes.
-
-## Android notes
-
-Vibration/sound use built-in `HapticFeedback` / `SystemSound`. For HTTP (non-HTTPS) to a LAN server add to
-`android/app/src/main/AndroidManifest.xml`:
-
-```xml
-<uses-permission android:name="android.permission.INTERNET"/>
-<application android:usesCleartextTraffic="true" ...>
-```
-
-Background phone notification (app closed) is not included yet; add `flutter_local_notifications` and a foreground service when you wire the real server.
+They check the alert levels, the server reply parsing, every saved ride, the range estimate, and that the path tracker gives the same answer as the website's.
