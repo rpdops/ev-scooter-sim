@@ -129,3 +129,11 @@ To retrain: run `make_risk_data` in MATLAB, then `python model/train_risk.py` (a
 - Mass, drag, efficiency, cell resistance and cooling are estimates. They are marked "assumed" in `scooter_params.m`.
 - The internal short is an assumed heat ramp, so warning times are simulated and not measured.
 - The model does not cover what happens inside a cell during a fire.
+
+# Photos Of Project
+<img width="2000" height="1120" alt="3" src="https://github.com/user-attachments/assets/53e4bda3-2fcc-4cd9-bf1c-9546845d6de4" />
+<img width="2000" height="1120" alt="2" src="https://github.com/user-attachments/assets/d2fae055-895b-467f-ac87-51d491413c2b" />
+<img width="2000" height="1120" alt="1" src="https://github.com/user-attachments/assets/89bb5242-e9ca-4981-9780-16049a0549ea" />
+<img width="2000" height="1120" alt="6" src="https://github.com/user-attachments/assets/ce16eafb-48a7-43d0-81d3-917153df5f18" />
+<img width="2000" height="1120" alt="5" src="https://github.com/user-attachments/assets/4515ef9f-e200-43f8-8922-71cdf78ff282" />
+<img width="2000" height="1120" alt="4" src="https://github.com/user-attachments/assets/684262a0-2e2a-477a-94fd-c2268b142988" />
